@@ -119,6 +119,32 @@ def encode_thumbnail_jpeg(image: Image.Image, max_width: int = 480, quality: int
     return buf.getvalue()
 
 
+def detect_scene_boundaries(
+    frames: List[Tuple[float, Image.Image]],
+    threshold: float = 28.0,
+) -> List[float]:
+    """
+    Lightweight HSV histogram distance scene-change detector across sampled frames.
+    Returns timestamps where a visual scene cut likely occurred (always includes first frame).
+    """
+    if not frames:
+        return []
+    boundaries: List[float] = [frames[0][0]]
+    prev_hist = None
+    for ts, img in frames:
+        small = np.asarray(img.convert("RGB").resize((160, 90)))
+        hsv = cv2.cvtColor(small, cv2.COLOR_RGB2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [24, 16], [0, 180, 0, 256])
+        cv2.normalize(hist, hist, alpha=1.0, beta=0.0, norm_type=cv2.NORM_L1)
+        if prev_hist is not None:
+            # Bhattacharyya distance scaled to 0..100 for intuitive threshold comparison
+            dist = float(cv2.compareHist(prev_hist, hist, cv2.HISTCMP_BHATTACHARYYA)) * 100.0
+            if dist >= threshold:
+                boundaries.append(ts)
+        prev_hist = hist
+    return boundaries
+
+
 def classify_frame_category(
     ai_res: Dict[str, Any],
     df_res: Dict[str, Any],

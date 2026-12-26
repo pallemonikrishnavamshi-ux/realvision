@@ -31,3 +31,13 @@
 - Live E2E verification (`scripts/e2e_verify.py`) **100% PASS**: real image inference (`360.8 ms`), 6 forensic PNG assets, face-gate skip, search/rename/delete, cross-workspace `404` isolation, 5-frame async video job polling (`5% → 100%`), image PDF (`170.7 KB`), and video PDF (`4.4 KB`).
 - Browser Visual QA passed across desktop (`1280×800`), light/dark modes, and mobile (`390×844`) with zero console/network errors; fixed mobile clipping on `/performance` technical spec cards and rebuilt.
 - Live servers running locally: frontend `http://127.0.0.1:5173`, backend `http://127.0.0.1:8000`.
+
+## Phase 7 — v2 Accuracy, Regional Localization & Video Pipeline Upgrade (COMPLETED)
+- Created Git checkpoint + DB backup (`backend/data/truepixel_backup_baseline/`).
+- Root-caused both diagnostic failures:
+  - `test_2.jpeg`: strict 90° side profile missed by frontal-only Haar cascade + global real background diluted `CF` score (`1.2%` global vs `11.1–12.5%` person/seam tiles).
+  - `OpenART_Shortfilm_1.mov`: `CenterCrop(384)` chopped off 51% of widescreen frames (`t=3.0s`: `1.4%` center vs `79.9%` left!) + conservative `CF` threshold (`0.50`).
+- Validated complementary **50/50 ViT ensemble (`CF + dima806`)** across 3 independent benchmarks (`94.0%` acc / `0.9860` AUC held-out `n=100`; `0.9989` AUC `CIFAKE`; `0.9650` AUC `20K Faces`).
+- Implemented `backend/app/ml/regional.py` (overlapping tiles + `SSDLite MobileNetV3` person/upper-body locator + regional score map PNG), upgraded `face_detector.py` (frontal + profile cascades + NMS), added aspect-preserving 3-crop video scoring + HSV scene-change detection (`detect_scene_boundaries`), upgraded `explain.py` & `pdf_generator.py` (`repeatRows=1`, wrapped cells, regional table, coverage stats), and added minimal UI tabs (`Regional Map`, ensemble breakdown, video coverage stats).
+- Re-tested both real cases with zero hardcoding: `test_2.jpeg` → `Potential Localized Manipulation / Regional Anomaly`; `OpenART_Shortfilm_1.mov` → `26.0s` flagged + `21.5s` inconclusive (`3.0s` no-anomaly, down from `36.5s`).
+- `pytest` **7/7 PASS**, frontend build **PASS** (`73.15 kB` gzip JS).

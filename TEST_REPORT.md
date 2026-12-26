@@ -65,11 +65,34 @@ Result: **6 passed in 12.30s**.
 
 ---
 
-## 5. Tests Not Run / Blocked
+## 6. v2 Master Upgrade — Before vs. After Results
 
-| Test | Status | Reason |
-|---|---|---|
-| Public Render deployment verification | **BLOCKED** | Requires user GitHub repository push & Render account credentials |
-| Full-scale Kaggle dataset evaluations (CIFAKE 120k, CASIA v2, DFDC) | **NOT RUN** | No `~/.kaggle/kaggle.json`; large downloads avoided for CPU hackathon scope |
-| Real annotated video deepfake temporal IoU | **NOT RUN** | Requires FaceForensics++ / Celeb-DF v2 approval |
-| PostgreSQL live migration test | **NOT RUN** | Local verification used SQLite; Render blueprint targets PostgreSQL |
+### A. Held-Out & Cross-Dataset Model Performance
+| Task | Model / Config | Dataset (n) | Accuracy | F1 | ROC-AUC | FPR | CM `[[TN,FP],[FN,TP]]` |
+|---|---|---|---:|---:|---:|---:|---|
+| AI-Gen (Before) | `CF ViT-Small` alone (`0.50`) | `Hemg/AI-vs-Real` held-out (`n=100`) | 67.0% | 0.5075 | 0.9852 | 0.0% | `[[50,0],[33,17]]` |
+| AI-Gen (Alt.) | `dima806 ViT-Base` alone (`0.50`) | `Hemg/AI-vs-Real` held-out (`n=100`) | 67.0% | 0.7519 | 0.9800 | 66.0% | `[[17,33],[0,50]]` |
+| **AI-Gen (After)** | **50/50 Ensemble (`0.40`)** | **`Hemg/AI-vs-Real` held-out (`n=100`)** | **94.0%** | **0.9400** | **0.9860** | **6.0%** | **`[[47,3],[3,47]]`** |
+| **AI-Gen Cross-DS** | **50/50 Ensemble (`0.50`)** | **`CIFAKE` test (`n=60`)** | **96.7%** | **0.9660** | **0.9989** | **0.0%** | **`[[30,0],[2,28]]`** |
+| **AI-Gen Cross-DS** | **50/50 Ensemble (`0.50`)** | **`20K Faces` (`n=40`)** | **87.5%** | **0.8570** | **0.9650** | **0.0%** | **`[[20,0],[5,15]]`** |
+| Facial Deepfake | `EfficientNet-B4` (`0.50`) | `ts0pwo/20K_faces` (`n=80`) | **92.5%** | **0.9211** | **0.9613** | **2.5%** | **`[[39,1],[5,35]]`** |
+
+### B. Diagnostic Regression Cases (Zero Hardcoding)
+| Case | Metric | Before (v1) | After (v2) |
+|---|---|---|---|
+| **`test_2.jpeg`** (`900×1600`, AI-inserted person) | Global AI Score | `1.2%` | `47.5%` (CF `1.2%` / dima806 `93.7%`) |
+| | Person / Regional Peak | None | `person1_upper`: **`47.9%`** (CF **`12.5%`**, 10× global!) |
+| | Face Detection | `0` faces (`N/A`) | **`1` profile face** (`haar_frontal_and_profile`) |
+| | Verdict | `No Strong Anomaly Detected` | **`Potential Localized Manipulation / Regional Anomaly`** |
+| **`OpenART_Shortfilm_1.mov`** (`50.5s`, 16:9) | Flagged Frames | `13/51` (`25.5%`) | **`26/51` (`51.0%`)** + `22` inconclusive |
+| | Flagged Duration | `12.0s` (`23.8%`) | **`26.0s` (`51.5%`)** |
+| | Inconclusive Duration | `2.0s` | **`21.5s`** |
+| | "No Anomaly" Duration | `36.5s` (`72.3%`) | **`3.0s` (`5.9%`)** |
+| | Faces Detected | `29/51` | **`39/51`** |
+| | Scenes Detected | Not measured | **`30` scenes** |
+| | Avg AI Score | `26.1%` | **`58.7%`** |
+| | CPU Elapsed / Peak Python Alloc | ~60s | `179.2s` / **`572.7 MB`** |
+
+### C. v2 Regression Checks
+- `pytest backend/tests -v`: **7 passed in 22.28s** (incl. multi-scale crops, tiles & scene boundary tests).
+- Frontend production build (`tsc -b && vite build`): **PASS** (`dist/assets/index-DH7lT774.js`, `73.15 kB` gzip).

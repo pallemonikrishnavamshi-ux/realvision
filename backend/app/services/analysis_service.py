@@ -38,6 +38,7 @@ from app.services.storage import storage_service
 from app.video.pipeline import (
     aggregate_segments,
     classify_frame_category,
+    detect_scene_boundaries,
     encode_thumbnail_jpeg,
     inspect_video_metadata,
     sample_video_frames,
@@ -193,11 +194,16 @@ def run_image_analysis(
     db.refresh(session)
 
     try:
-        # 1. AI-generated image detector (CommunityForensics ViT-Small)
-        ai_res, ai_hm_bytes, ai_ov_bytes = model_registry.predict_ai_generated(pil_img, with_heatmap=True)
+        # 1. Global AI-generated image detector (validated 50/50 ViT ensemble)
+        ai_res, ai_hm_bytes, ai_ov_bytes = model_registry.predict_ai_generated(
+            pil_img, with_heatmap=True, use_aspect_crops=False
+        )
         db.add(AnalysisResult(analysis_id=session.id, **ai_res))
 
-        # 2. Facial deepfake detector (EfficientNet-B4, gated by face detection)
+        # 2. Multi-scale overlapping patch + person-region localized synthetic scan
+        reg_map_bytes, reg_stats = model_registry.run_regional_and_person_analysis(pil_img)
+
+        # 3. Facial deepfake detector (EfficientNet-B4, gated by frontal + profile face detection)
         df_res, df_hm_bytes, df_ov_bytes = model_registry.predict_facial_deepfake(pil_img, with_heatmap=True)
         db.add(AnalysisResult(analysis_id=session.id, **df_res))
 
@@ -280,7 +286,27 @@ def run_image_analysis(
                 )
             )
 
-        # 3. Traditional Digital Image Forensics
+        if reg_map_bytes and reg_stats.get("enabled"):
+            k_reg = f"{workspace_id}/{analysis_id}/regional_score_map.png"
+            storage_service.save_bytes(k_reg, reg_map_bytes)
+            db.add(
+                ForensicEvidence(
+                    analysis_id=session.id,
+                    evidence_type="regional_score_map",
+                    label="Multi-Scale Regional Detector Score Map",
+                    measurements=reg_stats,
+                    visualization_key=k_reg,
+                    explanation=(
+                        f"Overlapping patch scan ({reg_stats.get('tiles_analyzed', 0)} tiles) plus "
+                        f"person-region cropping ({reg_stats.get('persons_located', 0)} person(s) located via SSDLite MobileNetV3). "
+                        f"Flagged {reg_stats.get('flagged_region_count', 0)} elevated region(s) above threshold "
+                        f"{reg_stats.get('threshold', 0.45):.2f}. Regional detector scores are distinct from Grad-CAM "
+                        "and pixel-level manipulation masks."
+                    ),
+                )
+            )
+
+        # 4. Traditional Digital Image Forensics
         ela_bytes, ela_stats, ela_expl = compute_ela(pil_img)
         k_ela = f"{workspace_id}/{analysis_id}/ela.png"
         storage_service.save_bytes(k_ela, ela_bytes)
@@ -334,7 +360,7 @@ def run_image_analysis(
             )
         )
 
-        # 4. Grounded deterministic explanation
+        # 5. Grounded deterministic explanation
         explanation = build_image_explanation(
             ai_result=ai_res,
             deepfake_result=df_res,
@@ -342,6 +368,7 @@ def run_image_analysis(
             fft_stats=fft_stats,
             exif_stats=exif_stats,
             noise_stats=noise_stats,
+            regional_stats=reg_stats,
         )
 
         session.summary_verdict = explanation["verdict"]
@@ -470,7 +497,11 @@ def _run_video_job(
             session.progress_stage = f"Analyzing frame {idx + 1} of {total} (t={ts:.1f}s)..."
             db.commit()
 
-            ai_res, _, ai_ov = model_registry.predict_ai_generated(frame_img, with_heatmap=True)
+            ai_res, _, ai_ov = model_registry.predict_ai_generated(
+                frame_img,
+                with_heatmap=True,
+                use_aspect_crops=settings.video_use_aspect_crops,
+            )
             df_res, _, df_ov = model_registry.predict_facial_deepfake(frame_img, with_heatmap=True)
             ai_model_info = ai_res
             df_model_info = df_res
@@ -515,22 +546,40 @@ def _run_video_job(
 
         step_s = 1.0 / max(0.1, sample_fps)
         duration_s = float(vmeta.get("duration_s", total * step_s))
+        scene_boundaries = detect_scene_boundaries(frames, threshold=settings.video_scene_change_threshold)
         segments = aggregate_segments(frame_records, duration_s=duration_s, step_s=step_s)
 
         suspicious_duration = 0.0
+        inconclusive_duration = 0.0
+        no_anomaly_duration = 0.0
+        not_analyzed_duration = 0.0
         has_ai = False
         has_df = False
         has_inc = False
         for seg in segments:
-            if seg["category"] in ("ai_generated", "facial_manipulation"):
-                suspicious_duration += float(seg["end_time_s"]) - float(seg["start_time_s"])
-            if seg["category"] == "ai_generated":
+            seg_len = max(0.0, float(seg["end_time_s"]) - float(seg["start_time_s"]))
+            cat = seg["category"]
+            if cat in ("ai_generated", "facial_manipulation"):
+                suspicious_duration += seg_len
+            elif cat == "inconclusive":
+                inconclusive_duration += seg_len
+            elif cat == "no_anomaly":
+                no_anomaly_duration += seg_len
+            else:
+                not_analyzed_duration += seg_len
+
+            if cat == "ai_generated":
                 has_ai = True
-            elif seg["category"] == "facial_manipulation":
+            elif cat == "facial_manipulation":
                 has_df = True
-            elif seg["category"] == "inconclusive":
+            elif cat == "inconclusive":
                 has_inc = True
             db.add(VideoSegment(analysis_id=session.id, **seg))
+
+        flagged_frames = sum(1 for f in frame_records if f["category"] in ("ai_generated", "facial_manipulation"))
+        inconclusive_frames = sum(1 for f in frame_records if f["category"] == "inconclusive")
+        avg_ai = round(float(np.mean(ai_scores)), 4) if ai_scores else None
+        peak_ai = round(float(max(ai_scores)), 4) if ai_scores else None
 
         # Store aggregated model results
         if ai_model_info:
@@ -623,9 +672,19 @@ def _run_video_job(
         session.metadata_json = {
             **vmeta,
             "sample_fps": sample_fps,
+            "aspect_crops_enabled": settings.video_use_aspect_crops,
             "analyzed_frames": total,
+            "flagged_frames": flagged_frames,
+            "inconclusive_frames": inconclusive_frames,
             "frames_with_faces": faces_found_frames,
-            "suspicious_duration_s": round(suspicious_duration, 2),
+            "scene_count": len(scene_boundaries),
+            "scene_boundaries_s": scene_boundaries,
+            "suspicious_duration_s": round(min(duration_s, suspicious_duration), 2),
+            "inconclusive_duration_s": round(min(duration_s, inconclusive_duration), 2),
+            "no_anomaly_duration_s": round(min(duration_s, no_anomaly_duration), 2),
+            "not_analyzed_duration_s": round(min(duration_s, not_analyzed_duration), 2),
+            "avg_ai_score": avg_ai,
+            "peak_ai_score": peak_ai,
             "timeline_series": timeline_series,
         }
         session.summary_verdict = verdict
@@ -634,21 +693,22 @@ def _run_video_job(
             "verdict": verdict,
             "headline": headline,
             "what": [
-                f"Analyzed {total} sampled frame(s) across {duration_s:.1f}s at {sample_fps:.1f} frame(s)/sec.",
-                f"Estimated suspicious duration: {suspicious_duration:.1f}s across {sum(1 for s in segments if s['category'] in ('ai_generated', 'facial_manipulation'))} interval(s).",
-                f"Faces detected in {faces_found_frames} of {total} sampled frame(s).",
+                f"Analyzed {total} sampled frame(s) across {duration_s:.1f}s ({len(scene_boundaries)} detected scene(s)) at {sample_fps:.1f} fps using aspect-preserving crops.",
+                f"Flagged {flagged_frames}/{total} sampled frame(s) ({suspicious_duration:.1f}s est. flagged, {inconclusive_duration:.1f}s inconclusive, {no_anomaly_duration:.1f}s no anomaly detected).",
+                f"Faces detected in {faces_found_frames} of {total} sampled frame(s) (frontal + side-profile detection).",
             ],
             "why": [
-                f"Peak AI-generated frame score: {max(ai_scores) * 100:.1f}%." if ai_scores else "AI-generated detector did not produce frame scores.",
-                f"Peak facial deepfake frame score: {max(df_scores) * 100:.1f}%." if df_scores else "No human faces were detected in sampled frames for face-specific scoring.",
+                f"Synthetic detector (ViT 50/50 ensemble) — peak frame score: {max(ai_scores) * 100:.1f}%, average: {np.mean(ai_scores) * 100:.1f}%." if ai_scores else "AI-generated detector did not produce frame scores.",
+                f"Facial deepfake detector (EfficientNet-B4) — peak frame score: {max(df_scores) * 100:.1f}%." if df_scores else "No usable human faces were detected in sampled frames.",
             ],
             "where": "Use the colour-coded timeline below and click any suspicious timestamp to seek the video player directly to that moment.",
             "limitations": [
-                "Analysis uses frame-level image classifiers sampled at discrete intervals — NOT a dedicated temporal video deepfake model.",
+                "Analysis uses frame-level image classifiers (not a dedicated temporal video deepfake model) with aspect-preserving multi-crop sampling.",
                 "Timestamp localization is approximate and depends on the sampling rate. Unsampled intermediate frames were NOT analyzed.",
+                "Detector scores are statistical synthetic scores — they do NOT represent the percentage of the video that is fake.",
                 "Audio tracks are not analyzed in this release.",
             ],
-            "confidence_note": "Peak and interval scores represent raw model outputs across sampled frames and do not guarantee authenticity.",
+            "confidence_note": "Peak and interval scores represent raw synthetic detector outputs across sampled frames and do not guarantee authenticity.",
             "summary_score": round(float(peak_score), 4),
         }
         session.status = "completed"

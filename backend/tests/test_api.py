@@ -62,12 +62,32 @@ def test_health_endpoints(client: TestClient):
 def test_models_and_performance_endpoints(client: TestClient):
     r = client.get("/api/models")
     assert r.status_code == 200
-    assert len(r.json()["models"]) == 2
+    assert len(r.json()["models"]) >= 2
 
     rp = client.get("/api/models/performance")
     assert rp.status_code == 200
     assert "evaluated" in rp.json()
     assert "live_models" in rp.json()
+
+
+def test_multiscale_and_scene_helpers():
+    from app.ml.regional import build_aspect_preserving_crops, build_overlapping_tiles
+    from app.video.pipeline import detect_scene_boundaries
+
+    wide = Image.new("RGB", (1280, 720), (40, 80, 120))
+    crops = build_aspect_preserving_crops(wide)
+    assert len(crops) == 3
+    assert [c[0] for c in crops] == ["left", "center", "right"]
+
+    tall = Image.new("RGB", (900, 1600), (80, 60, 40))
+    tiles = build_overlapping_tiles(tall, max_tiles=6)
+    assert 2 <= len(tiles) <= 6
+
+    f1 = Image.new("RGB", (160, 90), (20, 20, 200))
+    f2 = Image.new("RGB", (160, 90), (20, 20, 200))
+    f3 = Image.new("RGB", (160, 90), (220, 220, 20))
+    scenes = detect_scene_boundaries([(0.0, f1), (1.0, f2), (2.0, f3)], threshold=25.0)
+    assert len(scenes) == 2
 
 
 def test_forensic_algorithms_unit():

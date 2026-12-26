@@ -72,7 +72,7 @@ export function AnalysisPage({
   const [deleting, setDeleting] = useState(false);
 
   // Image forensic visual controls
-  const [visualTab, setVisualTab] = useState<'overlay' | 'compare' | 'ela' | 'fft' | 'noise'>('overlay');
+  const [visualTab, setVisualTab] = useState<'overlay' | 'regional' | 'compare' | 'ela' | 'fft' | 'noise'>('overlay');
   const [heatmapSource, setHeatmapSource] = useState<'ai' | 'face'>('ai');
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
 
@@ -237,11 +237,18 @@ export function AnalysisPage({
   const fftEv = evMap.fft;
   const noiseEv = evMap.noise_consistency;
   const exifEv = evMap.exif;
+  const regEv = evMap.regional_score_map;
+  const regMeasurements = (regEv?.measurements ?? {}) as Record<string, unknown>;
+  const regRegions = (regMeasurements.regions ?? []) as Array<Record<string, unknown>>;
   const exifMeasurements = (exifEv?.measurements ?? {}) as Record<string, unknown>;
   const exifFields = (exifMeasurements.fields ?? {}) as Record<string, string>;
 
   const totalDuration = Number(data.metadata_json?.duration_s ?? 0);
   const analyzedFrames = Number(data.metadata_json?.analyzed_frames ?? 0);
+  const flaggedFrames = data.metadata_json?.flagged_frames !== undefined ? Number(data.metadata_json.flagged_frames) : null;
+  const inconclusiveDur = data.metadata_json?.inconclusive_duration_s !== undefined ? Number(data.metadata_json.inconclusive_duration_s) : null;
+  const sceneCount = data.metadata_json?.scene_count !== undefined ? Number(data.metadata_json.scene_count) : null;
+  const avgAiScore = typeof data.metadata_json?.avg_ai_score === 'number' ? data.metadata_json.avg_ai_score : null;
   const sampleFps = Number(data.metadata_json?.sample_fps ?? 1);
   const suspDuration = Number(data.metadata_json?.suspicious_duration_s ?? 0);
   const suspiciousSegments = data.video_segments.filter((s) =>
@@ -387,6 +394,12 @@ export function AnalysisPage({
                     {r.inference_duration_ms !== null && <span>{r.inference_duration_ms.toFixed(0)} ms</span>}
                     {typeof rd.parameter_count === 'number' && <span>{formatParams(rd.parameter_count)} params</span>}
                   </div>
+                  {typeof rd.cf_fake_probability === 'number' && typeof rd.dima806_fake_probability === 'number' && (
+                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>CF ViT-Small: <strong className="text-slate-700 dark:text-slate-300">{formatPercent(rd.cf_fake_probability)}</strong></span>
+                      <span>dima806 ViT-Base: <strong className="text-slate-700 dark:text-slate-300">{formatPercent(rd.dima806_fake_probability)}</strong></span>
+                    </div>
+                  )}
                   {scoreToShow !== null && (
                     <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                       <div
@@ -431,6 +444,7 @@ export function AnalysisPage({
               <div className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900">
                 {[
                   { id: 'overlay', label: 'Overlay' },
+                  ...(regEv ? [{ id: 'regional', label: 'Regional Map' }] : []),
                   { id: 'compare', label: 'Compare' },
                   { id: 'ela', label: 'ELA' },
                   { id: 'fft', label: '2D FFT' },
@@ -516,6 +530,49 @@ export function AnalysisPage({
                     className="pointer-events-none absolute inset-0 h-full w-full object-contain mix-blend-multiply dark:mix-blend-screen"
                     style={{ opacity: overlayOpacity }}
                   />
+                )}
+              </div>
+            )}
+
+            {visualTab === 'regional' && regEv && (
+              <div className="space-y-3">
+                <div className="mx-auto max-w-3xl overflow-hidden rounded-lg border border-slate-200 bg-slate-950 dark:border-slate-800">
+                  <img
+                    src={resolveApiUrl(regEv.visualization_url)}
+                    alt="Multi-Scale Regional Detector Score Map"
+                    className="max-h-[480px] w-full object-contain"
+                  />
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">{regEv.explanation}</p>
+                {regRegions.length > 0 && (
+                  <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                        <tr>
+                          <th className="px-3 py-1.5">Region</th>
+                          <th className="px-3 py-1.5">Type</th>
+                          <th className="px-3 py-1.5">BBox [x1,y1,x2,y2]</th>
+                          <th className="px-3 py-1.5">Ensemble</th>
+                          <th className="px-3 py-1.5">CF / dima806</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {regRegions.map((reg, i) => (
+                          <tr key={i}>
+                            <td className="px-3 py-1.5 font-medium text-slate-900 dark:text-slate-100">{String(reg.label)}</td>
+                            <td className="px-3 py-1.5 text-slate-600 dark:text-slate-300">{String(reg.kind).replace(/_/g, ' ')}</td>
+                            <td className="px-3 py-1.5 font-mono text-[11px] text-slate-500">{JSON.stringify(reg.bbox)}</td>
+                            <td className="px-3 py-1.5 font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                              {formatPercent(Number(reg.score ?? 0))}
+                            </td>
+                            <td className="px-3 py-1.5 tabular-nums text-slate-600 dark:text-slate-300">
+                              {formatPercent(Number(reg.cf_score ?? 0))} / {typeof reg.dima806_score === 'number' ? formatPercent(reg.dima806_score) : '—'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             )}
@@ -673,8 +730,20 @@ export function AnalysisPage({
               <div className="flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
                 <span>Duration: <strong className="text-slate-800 dark:text-slate-200">{totalDuration.toFixed(1)}s</strong></span>
                 <span>Analyzed: <strong className="text-slate-800 dark:text-slate-200">{analyzedFrames} frames</strong></span>
+                {flaggedFrames !== null && (
+                  <span>Flagged: <strong className="text-slate-800 dark:text-slate-200">{flaggedFrames}/{analyzedFrames}</strong></span>
+                )}
+                {sceneCount !== null && (
+                  <span>Scenes: <strong className="text-slate-800 dark:text-slate-200">{sceneCount}</strong></span>
+                )}
                 <span>Rate: <strong className="text-slate-800 dark:text-slate-200">{sampleFps} fps</strong></span>
                 <span>Est. flagged: <strong className="text-slate-800 dark:text-slate-200">{suspDuration.toFixed(1)}s</strong></span>
+                {inconclusiveDur !== null && inconclusiveDur > 0 && (
+                  <span>Inconclusive: <strong className="text-slate-800 dark:text-slate-200">{inconclusiveDur.toFixed(1)}s</strong></span>
+                )}
+                {avgAiScore !== null && (
+                  <span>Avg AI score: <strong className="text-slate-800 dark:text-slate-200">{formatPercent(avgAiScore)}</strong></span>
+                )}
               </div>
             </div>
 

@@ -53,16 +53,26 @@ All technical metadata below matches the verified Hugging Face model cards and a
 
 ---
 
-## 3. Comparison Candidate (Optional Benchmark Only)
+## 3. Validated Production AI-Generated Ensemble (`v2.0-ensemble`)
 
-- **Repository:** `dima806/ai_vs_real_image_detection`
-- **Architecture:** `ViTForImageClassification` (`vit-base-patch16-224`, `85,800,194` params)
-- **License:** Apache-2.0
-- **Role:** Included in `evaluation/scripts/evaluate_models.py` for side-by-side comparison against the lighter `21.8M`-param CommunityForensics ViT-Small model. Not loaded in production inference.
+After systematic validation-to-test threshold sweeps and cross-dataset checks across three independent benchmarks (`evaluation/metrics/threshold_sweep_v2.json`), TRUEPIXEL upgraded the AI-generated detector from `CommunityForensics ViT-Small` alone (`67.0%` acc @ `0.50`) to a **complementary equal-weight 50/50 ensemble**:
 
----
+- **Primary:** `buildborderless/CommunityForensics-DeepfakeDet-ViT` (`21,811,969` params, `384×384`, MIT) — ultra-conservative (`0.0%` FPR alone).
+- **Secondary:** `dima806/ai_vs_real_image_detection` (`85,800,194` params, `224×224`, Apache-2.0) — ultra-sensitive (`100%` recall alone).
+- **Combined Threshold:** `0.45` (inconclusive band `±0.07` → `[0.38, 0.52]`).
+- **Measured Cross-Dataset Results:**
+  - `Hemg/AI-Generated-vs-Real` held-out (`n=100` @ val-picked `0.40`): **`94.0%` acc, `0.9400` F1, `6.0%` FPR, `0.9860` ROC-AUC** (`[[47,3],[3,47]]`).
+  - `CIFAKE` test (`n=60`, 32×32 upscaled): **`0.9989` ROC-AUC** (`98.3%` acc @ `0.40`; `96.7%` acc / `0.0%` FPR @ `0.50`).
+  - `20K Real & Deepfake Faces` (`n=40`): **`0.9650` ROC-AUC** (`87.5%` acc / `0.0%` FPR @ `0.50`).
 
-## 4. Traditional Digital Image Forensic Algorithms
+## 4. Regional & Person-Region Analysis (v2)
+
+- **Multi-scale overlapping tiles (`backend/app/ml/regional.py`):** Up to `6` overlapping square tiles mapped back to original coordinates as a **Regional Synthetic Detector Score Map** (explicitly distinct from Grad-CAM and pixel segmentation masks).
+- **Aspect-preserving crops (video):** Non-square frames (`>1.25×` aspect ratio) evaluate 3 overlapping square crops (`left/center/right` or `top/middle/bottom`), taking the mean of the top-2 crops to avoid `CenterCrop(384)` discarding half the frame.
+- **Person-region locator:** Torchvision `ssdlite320_mobilenet_v3_large` (COCO, `13.4 MB`, BSD license) — **locates** person/upper-body boxes for forensic scoring; does *not* itself detect AI-generated content.
+- **Upgraded face detector:** OpenCV frontal cascades (`default` + `alt2`) + **`haarcascade_profileface.xml` (original + flipped horizontal pass)** with IoU NMS deduplication, plus optional ResNet-10 SSD.
+
+## 5. Traditional Digital Image Forensic Algorithms
 
 1. **Error Level Analysis (ELA):** JPEG recompression at quality `90`, pixel-wise absolute difference scaled by `15×`, visualized with `COLORMAP_INFERNO` plus block-level CV and outlier ratio.
 2. **2D FFT Frequency Spectrum:** Hann-windowed grayscale 2D FFT, centered with `fftshift`, log-magnitude normalized and mapped with `COLORMAP_VIRIDIS`, plus low/mid/high radial energy ratios and outer-band peak z-score.

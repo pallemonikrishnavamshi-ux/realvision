@@ -1,4 +1,4 @@
-"""Thread-safe ML model registry with lazy loading, exact preprocessing, and real inference."""
+"""Thread-safe ML model registry: validated 50/50 ViT ensemble, regional/person analysis & EfficientNet-B4."""
 
 import logging
 import threading
@@ -14,6 +14,12 @@ from torchvision import transforms
 from app.core.config import get_settings
 from app.ml.face_detector import FaceDetector
 from app.ml.gradcam import generate_efficientnet_gradcam, generate_vit_patch_gradcam
+from app.ml.regional import (
+    build_aspect_preserving_crops,
+    build_overlapping_tiles,
+    person_locator,
+    render_regional_score_map,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +39,6 @@ def _preprocess_community_forensics(image: Image.Image) -> torch.Tensor:
       2. Resize shortest_edge -> 440 (BICUBIC)
       3. Center-crop -> 384x384
       4. Scale to [0, 1] and normalize with CLIP mean/std
-    Implemented explicitly so behavior is identical across transformers 4.x and 5.x.
     """
     rgb = image.convert("RGB")
     tf = transforms.Compose(
@@ -71,6 +76,7 @@ class ModelRegistry:
         self.cache_dir = Path(self.settings.model_weights_path)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
+        # Primary AI-generated detector: CommunityForensics ViT-Small
         self._ai_model = None
         self._ai_meta: Dict[str, Any] = {
             "id": self.settings.ai_gen_model_id,
@@ -81,7 +87,7 @@ class ModelRegistry:
             "license": "MIT",
             "input_resolution": "384x384 (shortest_edge=440 center crop)",
             "normalization": "CLIP mean/std",
-            "output_activation": "sigmoid (single logit: fake_probability)",
+            "output_activation": "sigmoid (single logit: synthetic detector score)",
             "explainability": "ViT gradient-weighted patch token attribution",
             "training_data_summary": "2.7M samples across 4,803 generators (CVPR 2025 CommunityForensics)",
             "loaded": False,
@@ -90,6 +96,29 @@ class ModelRegistry:
             "error": None,
         }
 
+        # Secondary complementary AI-generated detector for validated 50/50 ensemble
+        self._ai2_model = None
+        self._ai2_processor = None
+        self._ai2_fake_idx = 1
+        self._ai2_meta: Dict[str, Any] = {
+            "id": self.settings.ai_gen_secondary_model_id,
+            "task": "ai_generated_ensemble_partner",
+            "display_name": "ViT-Base AI-vs-Real (dima806)",
+            "architecture": "ViTForImageClassification (vit-base-patch16-224)",
+            "version": "v1.0",
+            "license": "Apache-2.0",
+            "input_resolution": "224x224 (AutoImageProcessor)",
+            "normalization": "ViT image processor mean/std",
+            "output_activation": "softmax ([REAL, FAKE])",
+            "explainability": "Paired with CF ViT-Small in validated 50/50 ensemble",
+            "training_data_summary": "CIFAKE / AI-vs-Real image corpus",
+            "loaded": False,
+            "parameter_count": None,
+            "load_time_s": None,
+            "error": None,
+        }
+
+        # Facial deepfake detector: EfficientNet-B4 (conv_head Grad-CAM)
         self._df_model = None
         self._df_meta: Dict[str, Any] = {
             "id": self.settings.deepfake_model_id,
@@ -129,26 +158,57 @@ class ModelRegistry:
                 )
                 model.to(self.device)
                 model.eval()
-                # Verify config invariants from fixed CommunityForensics release
-                cfg = model.config
-                if getattr(cfg, "num_labels", None) != 1:
-                    logger.warning("Unexpected num_labels=%s on %s", getattr(cfg, "num_labels", None), self.settings.ai_gen_model_id)
                 self._ai_model = model
                 self._ai_meta["loaded"] = True
                 self._ai_meta["parameter_count"] = _count_parameters(model)
                 self._ai_meta["load_time_s"] = round(time.perf_counter() - t0, 3)
                 self._ai_meta["error"] = None
-                logger.info(
-                    "Loaded %s (%d params) in %.2fs",
-                    self._ai_meta["display_name"],
-                    self._ai_meta["parameter_count"],
-                    self._ai_meta["load_time_s"],
-                )
+                logger.info("Loaded %s (%d params) in %.2fs", self._ai_meta["display_name"], self._ai_meta["parameter_count"], self._ai_meta["load_time_s"])
                 return True
             except Exception as exc:
                 self._ai_meta["loaded"] = False
                 self._ai_meta["error"] = str(exc)
                 logger.exception("Failed to load AI-generated detector: %s", exc)
+                return False
+
+    def load_secondary_ai_model(self) -> bool:
+        if not self.settings.enable_ensemble_secondary:
+            return False
+        with self._lock:
+            if self._ai2_model is not None and self._ai2_processor is not None:
+                return True
+            t0 = time.perf_counter()
+            try:
+                from transformers import AutoImageProcessor, ViTForImageClassification
+
+                logger.info("Loading secondary ensemble model: %s", self.settings.ai_gen_secondary_model_id)
+                proc = AutoImageProcessor.from_pretrained(
+                    self.settings.ai_gen_secondary_model_id,
+                    cache_dir=str(self.cache_dir),
+                )
+                model = ViTForImageClassification.from_pretrained(
+                    self.settings.ai_gen_secondary_model_id,
+                    cache_dir=str(self.cache_dir),
+                )
+                model.to(self.device)
+                model.eval()
+                id2l = model.config.id2label or {}
+                for k, v in id2l.items():
+                    if any(tok in str(v).lower() for tok in ("fake", "ai", "artificial", "synth")):
+                        self._ai2_fake_idx = int(k)
+                        break
+                self._ai2_model = model
+                self._ai2_processor = proc
+                self._ai2_meta["loaded"] = True
+                self._ai2_meta["parameter_count"] = _count_parameters(model)
+                self._ai2_meta["load_time_s"] = round(time.perf_counter() - t0, 3)
+                self._ai2_meta["error"] = None
+                logger.info("Loaded %s (%d params, fake_idx=%d) in %.2fs", self._ai2_meta["display_name"], self._ai2_meta["parameter_count"], self._ai2_fake_idx, self._ai2_meta["load_time_s"])
+                return True
+            except Exception as exc:
+                self._ai2_meta["loaded"] = False
+                self._ai2_meta["error"] = str(exc)
+                logger.warning("Secondary ensemble model unavailable (falling back to CF ViT-Small only): %s", exc)
                 return False
 
     def load_deepfake_model(self) -> bool:
@@ -171,8 +231,7 @@ class ModelRegistry:
                     cache_dir=str(self.cache_dir),
                 )
                 model = timm.create_model("efficientnet_b4", pretrained=False, num_classes=2)
-                state = load_file(weights_path)
-                model.load_state_dict(state)
+                model.load_state_dict(load_file(weights_path))
                 model.to(self.device)
                 model.eval()
                 self._df_model = model
@@ -180,12 +239,7 @@ class ModelRegistry:
                 self._df_meta["parameter_count"] = _count_parameters(model)
                 self._df_meta["load_time_s"] = round(time.perf_counter() - t0, 3)
                 self._df_meta["error"] = None
-                logger.info(
-                    "Loaded %s (%d params) in %.2fs",
-                    self._df_meta["display_name"],
-                    self._df_meta["parameter_count"],
-                    self._df_meta["load_time_s"],
-                )
+                logger.info("Loaded %s (%d params) in %.2fs", self._df_meta["display_name"], self._df_meta["parameter_count"], self._df_meta["load_time_s"])
                 return True
             except Exception as exc:
                 self._df_meta["loaded"] = False
@@ -193,8 +247,25 @@ class ModelRegistry:
                 logger.exception("Failed to load facial deepfake detector: %s", exc)
                 return False
 
+    def _score_cf_single(self, image: Image.Image) -> Tuple[float, float, torch.Tensor]:
+        tensor = _preprocess_community_forensics(image).to(self.device)
+        with torch.no_grad():
+            logit_t = self._ai_model(pixel_values=tensor).logits[0, 0]
+            logit = float(logit_t.item())
+            prob = float(torch.sigmoid(logit_t).item())
+        return logit, prob, tensor
+
+    def _score_dima_single(self, image: Image.Image) -> float:
+        rgb = image.convert("RGB")
+        inp = self._ai2_processor(images=rgb, return_tensors="pt")
+        inp = {k: v.to(self.device) for k, v in inp.items()}
+        with torch.no_grad():
+            logits = self._ai2_model(**inp).logits[0]
+            probs = torch.softmax(logits, dim=0)
+            return float(probs[self._ai2_fake_idx].item())
+
     def get_models_info(self) -> List[Dict[str, Any]]:
-        return [
+        items = [
             {
                 **self._ai_meta,
                 "device": str(self.device),
@@ -209,6 +280,16 @@ class ModelRegistry:
                 "face_detector": self._face_detector.backend,
             },
         ]
+        if self.settings.enable_ensemble_secondary:
+            items.append(
+                {
+                    **self._ai2_meta,
+                    "device": str(self.device),
+                    "threshold": self.settings.ai_gen_threshold,
+                    "enabled": True,
+                }
+            )
+        return items
 
     def get_health_status(self) -> Dict[str, Any]:
         return {
@@ -220,6 +301,13 @@ class ModelRegistry:
                 "parameter_count": self._ai_meta["parameter_count"],
                 "error": self._ai_meta["error"],
             },
+            "ai_ensemble_secondary": {
+                "id": self._ai2_meta["id"],
+                "enabled": self.settings.enable_ensemble_secondary,
+                "loaded": self._ai2_meta["loaded"],
+                "parameter_count": self._ai2_meta["parameter_count"],
+                "error": self._ai2_meta["error"],
+            },
             "facial_deepfake_detector": {
                 "id": self._df_meta["id"],
                 "enabled": self.settings.enable_deepfake_model,
@@ -228,12 +316,18 @@ class ModelRegistry:
                 "face_detector": self._face_detector.backend,
                 "error": self._df_meta["error"],
             },
+            "person_locator": {
+                "id": "torchvision/ssdlite320_mobilenet_v3_large",
+                "enabled": self.settings.enable_person_locator,
+                "loaded": person_locator.loaded,
+            },
         }
 
     def predict_ai_generated(
         self,
         image: Image.Image,
         with_heatmap: bool = True,
+        use_aspect_crops: bool = False,
     ) -> Tuple[Dict[str, Any], Optional[bytes], Optional[bytes]]:
         if not self.load_ai_gen_model():
             return (
@@ -253,16 +347,49 @@ class ModelRegistry:
             )
 
         t0 = time.perf_counter()
-        tensor = _preprocess_community_forensics(image).to(self.device)
+        use_secondary = self.load_secondary_ai_model()
         with self._lock:
-            with torch.no_grad():
-                outputs = self._ai_model(pixel_values=tensor)
-                logit = float(outputs.logits[0, 0].item())
-                fake_prob = float(torch.sigmoid(outputs.logits[0, 0]).item())
-                real_prob = 1.0 - fake_prob
+            cf_logit, cf_prob_center, tensor = self._score_cf_single(image)
+            cf_prob = cf_prob_center
+            crop_scores: Optional[Dict[str, float]] = None
 
+            if use_aspect_crops:
+                crops = build_aspect_preserving_crops(image)
+                if len(crops) > 1:
+                    crop_scores = {}
+                    for lbl, _box, cimg in crops:
+                        if lbl in ("center", "middle"):
+                            crop_scores[lbl] = round(cf_prob_center, 4)
+                        else:
+                            _, cp, _ = self._score_cf_single(cimg)
+                            crop_scores[lbl] = round(cp, 4)
+                    # Use mean of top-2 overlapping crops instead of raw max to reduce single-crop noise
+                    top2 = sorted(crop_scores.values(), reverse=True)[:2]
+                    cf_prob = float(sum(top2) / len(top2))
+
+            dima_prob: Optional[float] = None
+            if use_secondary:
+                try:
+                    dima_prob = self._score_dima_single(image)
+                except Exception as exc:
+                    logger.warning("Secondary AI model inference error: %s", exc)
+                    dima_prob = None
+
+            if dima_prob is not None:
+                fake_prob = 0.5 * cf_prob + 0.5 * dima_prob
+                thr = self.settings.ai_gen_threshold
+                model_display = "ViT 50/50 Ensemble (CF + dima806)"
+                model_ver = "v2.0-ensemble"
+                total_params = (self._ai_meta["parameter_count"] or 0) + (self._ai2_meta["parameter_count"] or 0)
+            else:
+                fake_prob = cf_prob
+                thr = self.settings.ai_gen_cf_only_threshold
+                model_display = self._ai_meta["display_name"]
+                model_ver = self._ai_meta["version"]
+                total_params = self._ai_meta["parameter_count"]
+
+            real_prob = 1.0 - fake_prob
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            thr = self.settings.ai_gen_threshold
             margin = self.settings.inconclusive_margin
 
             if abs(fake_prob - thr) <= margin:
@@ -281,7 +408,7 @@ class ModelRegistry:
                         self._ai_model,
                         tensor,
                         image,
-                        target_is_fake=(fake_prob >= thr),
+                        target_is_fake=(cf_prob_center >= 0.35),
                     )
                     heatmap_method = "vit_gradient_weighted_patch_attribution"
                 except Exception as exc:
@@ -289,8 +416,8 @@ class ModelRegistry:
 
         result = {
             "task": "ai_generated",
-            "model_name": self._ai_meta["display_name"],
-            "model_version": self._ai_meta["version"],
+            "model_name": model_display,
+            "model_version": model_ver,
             "status": "completed",
             "prediction": prediction,
             "confidence": round(max(fake_prob, real_prob), 4),
@@ -298,15 +425,131 @@ class ModelRegistry:
             "inference_duration_ms": duration_ms,
             "result_data": {
                 "model_id": self._ai_meta["id"],
-                "architecture": self._ai_meta["architecture"],
-                "parameter_count": self._ai_meta["parameter_count"],
-                "raw_logit": round(logit, 5),
+                "secondary_model_id": self._ai2_meta["id"] if dima_prob is not None else None,
+                "ensemble_used": dima_prob is not None,
+                "ensemble_weights": {"community_forensics": 0.5, "dima806": 0.5} if dima_prob is not None else {"community_forensics": 1.0},
+                "architecture": "ViT-Small (384px) + ViT-Base (224px)" if dima_prob is not None else self._ai_meta["architecture"],
+                "parameter_count": total_params,
+                "raw_logit": round(cf_logit, 5),
                 "fake_probability": round(fake_prob, 5),
                 "real_probability": round(real_prob, 5),
+                "cf_fake_probability": round(cf_prob_center, 5),
+                "cf_effective_probability": round(cf_prob, 5),
+                "dima806_fake_probability": round(dima_prob, 5) if dima_prob is not None else None,
+                "aspect_crop_scores": crop_scores,
                 "heatmap_method": heatmap_method,
             },
         }
         return result, hm_bytes, ov_bytes
+
+    def run_regional_and_person_analysis(
+        self,
+        image: Image.Image,
+    ) -> Tuple[Optional[bytes], Dict[str, Any]]:
+        """
+        Runs multi-scale overlapping tile scoring + optional SSDLite person/upper-body
+        crop scoring using the validated AI-generated detector ensemble.
+        Clearly separates regional detector scores from Grad-CAM attribution.
+        """
+        if not self.settings.enable_regional_analysis or not self.load_ai_gen_model():
+            return None, {"enabled": False, "regions": [], "persons": []}
+
+        t0 = time.perf_counter()
+        use_secondary = self.load_secondary_ai_model()
+        regions: List[Dict[str, Any]] = []
+        persons_report: List[Dict[str, Any]] = []
+
+        def _score_crop(crop_img: Image.Image) -> Tuple[float, float, Optional[float]]:
+            _, p_cf, _ = self._score_cf_single(crop_img)
+            p_dm = None
+            if use_secondary:
+                try:
+                    p_dm = self._score_dima_single(crop_img)
+                except Exception:
+                    p_dm = None
+            ens = (0.5 * p_cf + 0.5 * p_dm) if p_dm is not None else p_cf
+            return ens, p_cf, p_dm
+
+        with self._lock:
+            # 1. Overlapping tile grid covering the full image
+            tiles = build_overlapping_tiles(image, max_tiles=self.settings.regional_max_tiles)
+            for label, box, crop in tiles:
+                ens, p_cf, p_dm = _score_crop(crop)
+                regions.append(
+                    {
+                        "label": label,
+                        "kind": "tile",
+                        "bbox": list(box),
+                        "score": round(ens, 4),
+                        "cf_score": round(p_cf, 4),
+                        "dima806_score": round(p_dm, 4) if p_dm is not None else None,
+                    }
+                )
+
+            # 2. Person-region locator (SSDLite MobileNetV3 — locates only, does NOT detect AI)
+            if self.settings.enable_person_locator:
+                persons = person_locator.detect_persons(image, score_threshold=0.50, max_persons=3)
+                for idx, p in enumerate(persons):
+                    fx1, fy1, fx2, fy2 = p["person_bbox"]
+                    ux1, uy1, ux2, uy2 = p["upper_body_bbox"]
+                    ens_full, cf_full, dm_full = _score_crop(image.crop((fx1, fy1, fx2, fy2)))
+                    ens_ub, cf_ub, dm_ub = _score_crop(image.crop((ux1, uy1, ux2, uy2)))
+                    p_entry = {
+                        "person_index": idx + 1,
+                        "locator_confidence": p["confidence"],
+                        "person_bbox": p["person_bbox"],
+                        "upper_body_bbox": p["upper_body_bbox"],
+                        "person_score": round(ens_full, 4),
+                        "person_cf_score": round(cf_full, 4),
+                        "person_dima806_score": round(dm_full, 4) if dm_full is not None else None,
+                        "upper_body_score": round(ens_ub, 4),
+                        "upper_body_cf_score": round(cf_ub, 4),
+                        "upper_body_dima806_score": round(dm_ub, 4) if dm_ub is not None else None,
+                    }
+                    persons_report.append(p_entry)
+                    regions.append(
+                        {
+                            "label": f"person{idx + 1}_upper",
+                            "kind": "person_upper",
+                            "bbox": list(p["upper_body_bbox"]),
+                            "score": round(ens_ub, 4),
+                            "cf_score": round(cf_ub, 4),
+                            "dima806_score": round(dm_ub, 4) if dm_ub is not None else None,
+                        }
+                    )
+
+        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        thr = self.settings.regional_score_threshold
+        flagged_regions = [r for r in regions if r["score"] >= thr]
+        peak_region = max(regions, key=lambda r: r["score"]) if regions else None
+
+        tile_scores = [r["score"] for r in regions if r["kind"] == "tile"]
+        mean_tile = float(np.mean(tile_scores)) if tile_scores else 0.0
+        std_tile = float(np.std(tile_scores)) if tile_scores else 0.0
+
+        # Render genuine regional synthetic score map overlay
+        map_bytes = render_regional_score_map(image, regions, threshold=thr) if regions else None
+
+        # Detect elevated regional contrast (high-scoring patch vs calm background)
+        score_spread = (peak_region["score"] - float(np.min(tile_scores))) if (peak_region and tile_scores) else 0.0
+        measurements = {
+            "enabled": True,
+            "method": "overlapping_tiles_plus_ssdlite_person_crops",
+            "tiles_analyzed": len(tile_scores),
+            "persons_located": len(persons_report),
+            "flagged_region_count": len(flagged_regions),
+            "threshold": thr,
+            "mean_tile_score": round(mean_tile, 4),
+            "std_tile_score": round(std_tile, 4),
+            "max_region_score": round(peak_region["score"], 4) if peak_region else None,
+            "max_region_label": peak_region["label"] if peak_region else None,
+            "max_region_bbox": peak_region["bbox"] if peak_region else None,
+            "score_spread": round(score_spread, 4),
+            "duration_ms": elapsed_ms,
+            "regions": regions,
+            "persons": persons_report,
+        }
+        return map_bytes, measurements
 
     def predict_facial_deepfake(
         self,
@@ -329,7 +572,7 @@ class ModelRegistry:
                         "model_id": self._df_meta["id"],
                         "faces_detected": 0,
                         "face_detector": self._face_detector.backend,
-                        "reason": "No human face detected in image; face-specific deepfake detector skipped.",
+                        "reason": "No usable human face (frontal or side-profile) detected; face-specific deepfake detector skipped.",
                     },
                 },
                 None,

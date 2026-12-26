@@ -1,4 +1,4 @@
-"""Deterministic, evidence-grounded explanation builder."""
+"""Deterministic, evidence-grounded explanation builder (global + regional + person + face + forensics)."""
 
 from typing import Any, Dict, List, Optional
 
@@ -10,70 +10,125 @@ def build_image_explanation(
     fft_stats: Optional[Dict[str, Any]],
     exif_stats: Optional[Dict[str, Any]],
     noise_stats: Optional[Dict[str, Any]],
+    regional_stats: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Produces a structured, transparent explanation strictly grounded in actual
-    model outputs and forensic measurements. Never invents evidence.
+    model outputs and forensic measurements. Never invents evidence and never
+    treats a low global score as proof against localized manipulation.
     """
     findings: List[str] = []
     supporting_evidence: List[str] = []
     limitations: List[str] = [
-        "AI detector scores reflect statistical similarity to training distributions and do NOT conclusively prove authenticity or manipulation.",
-        "Heatmap visualizations highlight regions that influenced the model's prediction; they do not independently prove image editing or splicing.",
+        "Synthetic detector scores reflect statistical similarity to training distributions and do NOT conclusively prove authenticity or manipulation.",
+        "A low global synthetic score does NOT rule out localized edits or AI-inserted subjects inside an otherwise real photograph.",
+        "Heatmaps (Grad-CAM / ViT patch attribution) and regional score maps are distinct evidence types; neither is a confirmed pixel-level forgery mask.",
         "Heavy compression, resizing, screenshots, and unseen generative models can increase false positives or false negatives.",
     ]
 
-    flags = []
+    flags: List[str] = []
     inconclusive = False
-    summary_confidence: Optional[float] = None
+    summary_score: Optional[float] = None
 
+    # 1. Global AI-generated detector (50/50 ensemble or single fallback)
+    global_flagged = False
+    global_inconclusive = False
     if ai_result and ai_result.get("status") == "completed":
         pred = ai_result.get("prediction")
-        conf = float(ai_result.get("confidence", 0.0))
-        fake_prob = float(ai_result.get("result_data", {}).get("fake_probability", 0.0))
-        summary_confidence = fake_prob
+        rd = ai_result.get("result_data", {}) or {}
+        fake_prob = float(rd.get("fake_probability", 0.0))
+        cf_p = rd.get("cf_fake_probability")
+        dm_p = rd.get("dima806_fake_probability")
+        summary_score = fake_prob
+
+        breakdown = ""
+        if cf_p is not None and dm_p is not None:
+            breakdown = f" (CF ViT-Small: {cf_p * 100:.1f}%, dima806 ViT-Base: {dm_p * 100:.1f}%)"
+
         if pred == "potential_ai_generated":
+            global_flagged = True
             flags.append("potential_ai_generated")
             findings.append(
-                f"AI-generated image detector ({ai_result['model_name']}) flagged this image as potentially AI-generated "
-                f"(synthetic score: {fake_prob * 100:.1f}%, threshold: {ai_result['threshold']:.2f})."
+                f"Global synthetic detector ({ai_result['model_name']}) flagged this image as potentially AI-generated "
+                f"(score: {fake_prob * 100:.1f}%{breakdown}, threshold: {ai_result['threshold']:.2f})."
             )
             supporting_evidence.append(
-                f"CommunityForensics ViT-Small produced a sigmoid synthetic score of {fake_prob:.4f}."
+                f"Ensemble synthetic detector score of {fake_prob:.4f}{breakdown} exceeded the {ai_result['threshold']:.2f} decision threshold."
             )
         elif pred == "inconclusive":
+            global_inconclusive = True
             inconclusive = True
             findings.append(
-                f"AI-generated image detector returned an inconclusive score ({fake_prob * 100:.1f}%), "
-                f"close to the decision threshold ({ai_result['threshold']:.2f})."
+                f"Global synthetic detector returned a borderline/inconclusive score ({fake_prob * 100:.1f}%{breakdown}), "
+                f"within the uncertainty band around threshold {ai_result['threshold']:.2f}."
             )
         else:
             findings.append(
-                f"AI-generated image detector found no strong synthetic anomaly "
-                f"(authentic score: {(1.0 - fake_prob) * 100:.1f}%, synthetic score: {fake_prob * 100:.1f}%)."
+                f"Global synthetic detector found no strong full-image synthetic anomaly "
+                f"(synthetic detector score: {fake_prob * 100:.1f}%{breakdown}, threshold: {ai_result['threshold']:.2f})."
             )
     elif ai_result and ai_result.get("status") in ("unavailable", "failed"):
         limitations.append(
-            f"AI-generated image detector was unavailable during this run: {ai_result.get('result_data', {}).get('error', 'unknown error')}."
+            f"AI-generated image detector was unavailable: {ai_result.get('result_data', {}).get('error', 'unknown error')}."
         )
 
+    # 2. Localized regional & person-region evidence
+    regional_flagged = False
+    if regional_stats and regional_stats.get("enabled"):
+        n_tiles = regional_stats.get("tiles_analyzed", 0)
+        n_persons = regional_stats.get("persons_located", 0)
+        n_flag = regional_stats.get("flagged_region_count", 0)
+        peak_score = regional_stats.get("max_region_score")
+        peak_label = regional_stats.get("max_region_label")
+        peak_bbox = regional_stats.get("max_region_bbox")
+        spread = float(regional_stats.get("score_spread", 0.0))
+        r_thr = float(regional_stats.get("threshold", 0.45))
+
+        if n_flag > 0 and peak_score is not None:
+            regional_flagged = True
+            flags.append("potential_localized_manipulation")
+            findings.append(
+                f"Regional multi-scale scan ({n_tiles} overlapping tiles, {n_persons} person box(es)) flagged "
+                f"{n_flag} elevated region(s); peak region '{peak_label}' scored {peak_score * 100:.1f}% "
+                f"(bbox {peak_bbox}, regional threshold {r_thr:.2f})."
+            )
+            supporting_evidence.append(
+                f"Regional detector score spread across tiles was {spread * 100:.1f} percentage points (peak: {peak_score * 100:.1f}%)."
+            )
+            if summary_score is None or peak_score > summary_score:
+                summary_score = peak_score
+        else:
+            supporting_evidence.append(
+                f"Regional scan across {n_tiles} overlapping tiles ({n_persons} person box(es)) found no region above {r_thr:.2f} "
+                f"(peak: {peak_score * 100:.1f}%)." if peak_score is not None else f"Regional scan analyzed {n_tiles} tiles."
+            )
+
+        for p in regional_stats.get("persons") or []:
+            supporting_evidence.append(
+                f"Person #{p['person_index']} located (locator conf {p['locator_confidence'] * 100:.0f}%): "
+                f"full-body synthetic score {p['person_score'] * 100:.1f}%, upper-body score {p['upper_body_score'] * 100:.1f}%."
+            )
+
+    # 3. Facial deepfake detector
     if deepfake_result:
         st = deepfake_result.get("status")
         if st == "completed":
             pred = deepfake_result.get("prediction")
-            fake_prob = float(deepfake_result.get("result_data", {}).get("fake_probability", 0.0))
-            face_count = deepfake_result.get("result_data", {}).get("faces_detected", 1)
+            rd = deepfake_result.get("result_data", {}) or {}
+            fake_prob = float(rd.get("fake_probability", 0.0))
+            face_count = rd.get("faces_detected", 1)
+            detector = rd.get("face_detector", "haar")
             if pred == "potential_facial_manipulation":
                 flags.append("potential_facial_manipulation")
                 findings.append(
                     f"Facial deepfake detector ({deepfake_result['model_name']}) flagged the primary detected face "
-                    f"as potentially manipulated (score: {fake_prob * 100:.1f}%, {face_count} face(s) detected)."
+                    f"(score: {fake_prob * 100:.1f}%, {face_count} face(s), detector: {detector})."
                 )
                 supporting_evidence.append(
                     f"EfficientNet-B4 facial detector scored the cropped face at {fake_prob:.4f} (threshold: {deepfake_result['threshold']:.2f})."
                 )
-                if summary_confidence is None or fake_prob > summary_confidence:
-                    summary_confidence = fake_prob
+                if summary_score is None or fake_prob > summary_score:
+                    summary_score = fake_prob
             elif pred == "inconclusive":
                 inconclusive = True
                 findings.append(
@@ -81,19 +136,15 @@ def build_image_explanation(
                 )
             else:
                 findings.append(
-                    f"Facial deepfake detector found no strong manipulation signal on the primary detected face "
-                    f"(authentic score: {(1.0 - fake_prob) * 100:.1f}%)."
+                    f"Facial deepfake detector found no face-swap anomaly on the detected face "
+                    f"(deepfake score: {fake_prob * 100:.1f}%, detector: {detector}). Note: face-swap detectors do not catch every AI-inserted person."
                 )
         elif st == "not_applicable":
             findings.append(
-                "Facial deepfake detection was marked Not Applicable because no human face was detected."
-            )
-        elif st in ("unavailable", "failed"):
-            limitations.append(
-                f"Facial deepfake detector was unavailable during this run: {deepfake_result.get('result_data', {}).get('error', 'unknown error')}."
+                "Facial deepfake detection was skipped (Not Applicable) because no usable human face was detected."
             )
 
-    # Traditional forensic cues
+    # 4. Traditional forensic cues
     if ela_stats:
         if ela_stats.get("outlier_block_ratio", 0) > 0.08 and ela_stats.get("block_cv", 0) > 0.75:
             supporting_evidence.append(
@@ -104,72 +155,62 @@ def build_image_explanation(
             supporting_evidence.append(
                 f"ELA error distribution appears relatively consistent (mean error {ela_stats['mean_error']:.2f}, block CV {ela_stats['block_cv']:.2f})."
             )
-
-    if fft_stats:
-        if fft_stats.get("outer_band_peak_zscore", 0) > 3.8:
-            supporting_evidence.append(
-                f"2D FFT detected outer-band spectral peaks (z-score {fft_stats['outer_band_peak_zscore']:.2f}), "
-                "which may reflect resampling, compression grids, or synthetic upsampling."
-            )
-
+    if fft_stats and fft_stats.get("outer_band_peak_zscore", 0) > 3.8:
+        supporting_evidence.append(
+            f"2D FFT detected outer-band spectral peaks (z-score {fft_stats['outer_band_peak_zscore']:.2f})."
+        )
     if exif_stats:
         tools = exif_stats.get("matched_editing_software") or []
         if tools:
-            supporting_evidence.append(
-                f"EXIF software tag references editing/generative software: {', '.join(tools)}."
-            )
+            supporting_evidence.append(f"EXIF software tag references: {', '.join(tools)}.")
         elif not exif_stats.get("exif_present"):
-            supporting_evidence.append(
-                "EXIF metadata is absent (neutral finding — common after social media re-encoding or screenshots)."
-            )
-        elif exif_stats.get("has_camera_info"):
-            cam = f"{exif_stats.get('camera_make') or ''} {exif_stats.get('camera_model') or ''}".strip()
-            supporting_evidence.append(
-                f"EXIF metadata lists camera '{cam}' (note: EXIF headers can be copied or edited)."
-            )
-
+            supporting_evidence.append("EXIF metadata is absent (neutral finding — common after social media re-encoding or screenshots).")
     if noise_stats and noise_stats.get("outlier_block_ratio", 0) > 0.12:
         supporting_evidence.append(
-            f"Noise-residual map indicates elevated regional variance ({noise_stats['outlier_block_ratio'] * 100:.1f}% outlier blocks; note depth-of-field blur can also trigger this)."
+            f"Laplacian noise-residual map shows elevated regional variance ({noise_stats['outlier_block_ratio'] * 100:.1f}% outlier blocks)."
         )
 
-    # Note explicitly that no dedicated neural splicing/forgery classifier is currently loaded
     limitations.append(
-        "General splicing/copy-move forgery analysis uses traditional forensic cues (ELA, 2D FFT, Laplacian noise consistency) "
-        "rather than a dedicated trained pixel-level splicing neural network."
+        "General splicing localization uses multi-scale regional synthetic scores plus traditional cues (ELA, 2D FFT, noise residuals), "
+        "not a dedicated pixel-level TruFor/CAT-Net splicing neural network."
     )
 
-    if "potential_ai_generated" in flags and "potential_facial_manipulation" in flags:
+    # Final structured verdict (distinguishing global vs localized vs facial!)
+    has_face_flag = "potential_facial_manipulation" in flags
+    if global_flagged and has_face_flag:
         verdict = "potential_ai_and_face_manipulation"
         headline = "Potential AI-Generated & Facial Manipulation Signals Detected"
-    elif "potential_ai_generated" in flags:
-        verdict = "potential_ai_generated"
-        headline = "Potential AI-Generated Image"
-    elif "potential_facial_manipulation" in flags:
+    elif has_face_flag:
         verdict = "potential_facial_manipulation"
         headline = "Potential Facial Manipulation Detected"
-    elif inconclusive:
+    elif global_flagged:
+        verdict = "potential_ai_generated"
+        headline = "Potential AI-Generated Content Detected"
+    elif regional_flagged:
+        verdict = "potential_localized_manipulation"
+        headline = "Potential Localized Manipulation / Regional Anomaly"
+    elif global_inconclusive or inconclusive:
         verdict = "inconclusive"
-        headline = "Inconclusive — Borderline Model Score"
+        headline = "Inconclusive — Borderline Detector Signal"
     else:
         verdict = "no_detected_anomaly"
-        headline = "No Strong Anomaly Detected"
+        headline = "No Strong Anomaly Detected Within Analyzed Scope"
 
     return {
         "verdict": verdict,
         "headline": headline,
         "confidence_note": (
-            "Displayed scores are raw model probabilities (sigmoid/softmax) from individual specialized detectors—"
-            "they are not averaged across unrelated models and should not be interpreted as guaranteed authenticity probabilities."
+            "Displayed values are synthetic detector scores (not percentages of manipulated pixels). "
+            "Regional scores are separated from global scores and should not be treated as calibrated authenticity probabilities."
         ),
         "what": findings,
         "why": supporting_evidence,
         "where": (
-            "Inspect the heatmap overlay tab (ViT gradient-weighted patch attribution for AI-generated detection "
-            "and convolutional Grad-CAM for facial deepfake detection) alongside the ELA and noise-residual maps."
+            "Compare the ViT patch attribution overlay, the multi-scale Regional Score Map (with bounding boxes), "
+            "Facial Grad-CAM (when a face is present), and ELA/Noise forensic maps."
         ),
         "limitations": limitations,
         "inconclusive": inconclusive,
         "flags": flags,
-        "summary_score": round(summary_confidence, 4) if summary_confidence is not None else None,
+        "summary_score": round(summary_score, 4) if summary_score is not None else None,
     }

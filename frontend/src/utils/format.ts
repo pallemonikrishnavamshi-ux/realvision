@@ -43,6 +43,13 @@ export function verdictMeta(verdict: string | null | undefined): {
         badgeClass: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800/60',
         dotClass: 'bg-purple-600',
       };
+    case 'potential_localized_manipulation':
+      return {
+        label: 'Potential Localized Manipulation',
+        shortLabel: 'Localized',
+        badgeClass: 'bg-orange-50 text-orange-700 border-orange-200 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800/60',
+        dotClass: 'bg-orange-500',
+      };
     case 'potential_facial_manipulation':
     case 'facial_manipulation':
       return {

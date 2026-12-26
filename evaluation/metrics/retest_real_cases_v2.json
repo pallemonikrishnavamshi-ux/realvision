@@ -1,0 +1,557 @@
+{
+  "test_2_jpeg": {
+    "global_result": {
+      "task": "ai_generated",
+      "model_name": "ViT 50/50 Ensemble (CF + dima806)",
+      "model_version": "v2.0-ensemble",
+      "status": "completed",
+      "prediction": "inconclusive",
+      "confidence": 0.5255,
+      "threshold": 0.45,
+      "inference_duration_ms": 4086.61,
+      "result_data": {
+        "model_id": "buildborderless/CommunityForensics-DeepfakeDet-ViT",
+        "secondary_model_id": "dima806/ai_vs_real_image_detection",
+        "ensemble_used": true,
+        "ensemble_weights": {
+          "community_forensics": 0.5,
+          "dima806": 0.5
+        },
+        "architecture": "ViT-Small (384px) + ViT-Base (224px)",
+        "parameter_count": 107612163,
+        "raw_logit": -4.37746,
+        "fake_probability": 0.47454,
+        "real_probability": 0.52546,
+        "cf_fake_probability": 0.0124,
+        "cf_effective_probability": 0.0124,
+        "dima806_fake_probability": 0.93668,
+        "aspect_crop_scores": null,
+        "heatmap_method": "vit_gradient_weighted_patch_attribution"
+      }
+    },
+    "regional_stats": {
+      "enabled": true,
+      "method": "overlapping_tiles_plus_ssdlite_person_crops",
+      "tiles_analyzed": 6,
+      "persons_located": 1,
+      "flagged_region_count": 2,
+      "threshold": 0.45,
+      "mean_tile_score": 0.4091,
+      "std_tile_score": 0.0436,
+      "max_region_score": 0.4794,
+      "max_region_label": "person1_upper",
+      "max_region_bbox": [
+        0,
+        338,
+        528,
+        977
+      ],
+      "score_spread": 0.1403,
+      "duration_ms": 15202.84,
+      "regions": [
+        {
+          "label": "r0c0",
+          "kind": "tile",
+          "bbox": [
+            0,
+            0,
+            504,
+            504
+          ],
+          "score": 0.3391,
+          "cf_score": 0.0067,
+          "dima806_score": 0.6716
+        },
+        {
+          "label": "r0c1",
+          "kind": "tile",
+          "bbox": [
+            396,
+            0,
+            900,
+            504
+          ],
+          "score": 0.4745,
+          "cf_score": 0.0015,
+          "dima806_score": 0.9476
+        },
+        {
+          "label": "r1c0",
+          "kind": "tile",
+          "bbox": [
+            0,
+            548,
+            504,
+            1052
+          ],
+          "score": 0.3956,
+          "cf_score": 0.1106,
+          "dima806_score": 0.6806
+        },
+        {
+          "label": "r1c1",
+          "kind": "tile",
+          "bbox": [
+            396,
+            548,
+            900,
+            1052
+          ],
+          "score": 0.4122,
+          "cf_score": 0.0009,
+          "dima806_score": 0.8236
+        },
+        {
+          "label": "r2c0",
+          "kind": "tile",
+          "bbox": [
+            0,
+            1096,
+            504,
+            1600
+          ],
+          "score": 0.4474,
+          "cf_score": 0.0054,
+          "dima806_score": 0.8894
+        },
+        {
+          "label": "r2c1",
+          "kind": "tile",
+          "bbox": [
+            396,
+            1096,
+            900,
+            1600
+          ],
+          "score": 0.3856,
+          "cf_score": 0.0047,
+          "dima806_score": 0.7666
+        },
+        {
+          "label": "person1_upper",
+          "kind": "person_upper",
+          "bbox": [
+            0,
+            338,
+            528,
+            977
+          ],
+          "score": 0.4794,
+          "cf_score": 0.1248,
+          "dima806_score": 0.8341
+        }
+      ],
+      "persons": [
+        {
+          "person_index": 1,
+          "locator_confidence": 0.9801,
+          "person_bbox": [
+            0,
+            338,
+            528,
+            1575
+          ],
+          "upper_body_bbox": [
+            0,
+            338,
+            528,
+            977
+          ],
+          "person_score": 0.5295,
+          "person_cf_score": 0.1903,
+          "person_dima806_score": 0.8686,
+          "upper_body_score": 0.4794,
+          "upper_body_cf_score": 0.1248,
+          "upper_body_dima806_score": 0.8341
+        }
+      ]
+    },
+    "facial_result": {
+      "task": "facial_deepfake",
+      "model_name": "EfficientNet-B4 Deepfake Detector",
+      "model_version": "v4",
+      "status": "completed",
+      "prediction": "no_anomaly_detected",
+      "confidence": 0.9995,
+      "threshold": 0.5,
+      "inference_duration_ms": 514.13,
+      "result_data": {
+        "model_id": "Fealtyy/deepfake-detector-efficientnet-b4",
+        "architecture": "EfficientNet-B4 (timm, 2-class head)",
+        "parameter_count": 17552202,
+        "faces_detected": 1,
+        "primary_face_bbox": [
+          159,
+          443,
+          365,
+          649
+        ],
+        "face_detector": "haar_frontal_and_profile",
+        "face_detection_confidence": 0.8,
+        "fake_probability": 0.00051,
+        "real_probability": 0.99949,
+        "heatmap_method": "cnn_gradcam_conv_head"
+      }
+    },
+    "explanation": {
+      "verdict": "potential_localized_manipulation",
+      "headline": "Potential Localized Manipulation / Regional Anomaly",
+      "confidence_note": "Displayed values are synthetic detector scores (not percentages of manipulated pixels). Regional scores are separated from global scores and should not be treated as calibrated authenticity probabilities.",
+      "what": [
+        "Global synthetic detector returned a borderline/inconclusive score (47.5% (CF ViT-Small: 1.2%, dima806 ViT-Base: 93.7%)), within the uncertainty band around threshold 0.45.",
+        "Regional multi-scale scan (6 overlapping tiles, 1 person box(es)) flagged 2 elevated region(s); peak region 'person1_upper' scored 47.9% (bbox [0, 338, 528, 977], regional threshold 0.45).",
+        "Facial deepfake detector found no face-swap anomaly on the detected face (deepfake score: 0.1%, detector: haar_frontal_and_profile). Note: face-swap detectors do not catch every AI-inserted person."
+      ],
+      "why": [
+        "Regional detector score spread across tiles was 14.0 percentage points (peak: 47.9%).",
+        "Person #1 located (locator conf 98%): full-body synthetic score 52.9%, upper-body score 47.9%.",
+        "ELA error distribution appears relatively consistent (mean error 0.98, block CV 0.57).",
+        "EXIF metadata is absent (neutral finding \u2014 common after social media re-encoding or screenshots)."
+      ],
+      "where": "Compare the ViT patch attribution overlay, the multi-scale Regional Score Map (with bounding boxes), Facial Grad-CAM (when a face is present), and ELA/Noise forensic maps.",
+      "limitations": [
+        "Synthetic detector scores reflect statistical similarity to training distributions and do NOT conclusively prove authenticity or manipulation.",
+        "A low global synthetic score does NOT rule out localized edits or AI-inserted subjects inside an otherwise real photograph.",
+        "Heatmaps (Grad-CAM / ViT patch attribution) and regional score maps are distinct evidence types; neither is a confirmed pixel-level forgery mask.",
+        "Heavy compression, resizing, screenshots, and unseen generative models can increase false positives or false negatives.",
+        "General splicing localization uses multi-scale regional synthetic scores plus traditional cues (ELA, 2D FFT, noise residuals), not a dedicated pixel-level TruFor/CAT-Net splicing neural network."
+      ],
+      "inconclusive": true,
+      "flags": [
+        "potential_localized_manipulation"
+      ],
+      "summary_score": 0.4794
+    },
+    "elapsed_s": 77.27
+  },
+  "openart_shortfilm_1_mov": {
+    "duration_s": 50.501,
+    "analyzed_frames": 51,
+    "scene_count": 30,
+    "faces_found_frames": 39,
+    "flagged_frames": 26,
+    "inconclusive_frames": 22,
+    "flagged_duration_s": 26.0,
+    "flagged_duration_pct": 51.48,
+    "inconclusive_duration_s": 21.5,
+    "no_anomaly_duration_s": 3.0,
+    "avg_ai_score": 0.5868,
+    "peak_ai_score": 0.9361,
+    "elapsed_s": 179.22,
+    "peak_os_rss_mb": 0.0,
+    "segments": [
+      {
+        "start_time_s": 0.0,
+        "end_time_s": 1.0,
+        "category": "no_anomaly",
+        "frame_count": 1,
+        "avg_ai_score": 0.3049,
+        "avg_deepfake_score": null,
+        "max_score": 0.3049,
+        "representative_timestamp_s": 0.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "No strong anomaly detected in sampled frames. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 1.0,
+        "end_time_s": 8.0,
+        "category": "ai_generated",
+        "frame_count": 7,
+        "avg_ai_score": 0.7331,
+        "avg_deepfake_score": 0.0809,
+        "max_score": 0.8771,
+        "representative_timestamp_s": 1.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 7 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 8.0,
+        "end_time_s": 9.0,
+        "category": "inconclusive",
+        "frame_count": 1,
+        "avg_ai_score": 0.3814,
+        "avg_deepfake_score": 0.0306,
+        "max_score": 0.3814,
+        "representative_timestamp_s": 8.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 9.0,
+        "end_time_s": 10.0,
+        "category": "ai_generated",
+        "frame_count": 1,
+        "avg_ai_score": 0.5239,
+        "avg_deepfake_score": 0.3271,
+        "max_score": 0.5239,
+        "representative_timestamp_s": 9.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 10.0,
+        "end_time_s": 12.0,
+        "category": "inconclusive",
+        "frame_count": 2,
+        "avg_ai_score": 0.4392,
+        "avg_deepfake_score": 0.0002,
+        "max_score": 0.4606,
+        "representative_timestamp_s": 10.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 2 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 12.0,
+        "end_time_s": 13.0,
+        "category": "ai_generated",
+        "frame_count": 1,
+        "avg_ai_score": 0.6756,
+        "avg_deepfake_score": 0.046,
+        "max_score": 0.6756,
+        "representative_timestamp_s": 12.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 13.0,
+        "end_time_s": 20.0,
+        "category": "inconclusive",
+        "frame_count": 7,
+        "avg_ai_score": 0.4881,
+        "avg_deepfake_score": 0.0034,
+        "max_score": 0.5133,
+        "representative_timestamp_s": 18.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 7 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 20.0,
+        "end_time_s": 21.0,
+        "category": "ai_generated",
+        "frame_count": 1,
+        "avg_ai_score": 0.6761,
+        "avg_deepfake_score": null,
+        "max_score": 0.6761,
+        "representative_timestamp_s": 20.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 21.0,
+        "end_time_s": 22.0,
+        "category": "inconclusive",
+        "frame_count": 1,
+        "avg_ai_score": 0.5015,
+        "avg_deepfake_score": 0.0,
+        "max_score": 0.5015,
+        "representative_timestamp_s": 21.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 22.0,
+        "end_time_s": 24.0,
+        "category": "ai_generated",
+        "frame_count": 2,
+        "avg_ai_score": 0.8612,
+        "avg_deepfake_score": 0.0064,
+        "max_score": 0.9361,
+        "representative_timestamp_s": 23.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 2 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 24.0,
+        "end_time_s": 25.0,
+        "category": "inconclusive",
+        "frame_count": 1,
+        "avg_ai_score": 0.5032,
+        "avg_deepfake_score": null,
+        "max_score": 0.5032,
+        "representative_timestamp_s": 24.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 25.0,
+        "end_time_s": 28.0,
+        "category": "ai_generated",
+        "frame_count": 3,
+        "avg_ai_score": 0.6457,
+        "avg_deepfake_score": 0.0199,
+        "max_score": 0.7491,
+        "representative_timestamp_s": 25.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 3 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 28.0,
+        "end_time_s": 29.0,
+        "category": "no_anomaly",
+        "frame_count": 1,
+        "avg_ai_score": 0.3773,
+        "avg_deepfake_score": 0.0046,
+        "max_score": 0.3773,
+        "representative_timestamp_s": 28.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "No strong anomaly detected in sampled frames. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 29.0,
+        "end_time_s": 33.0,
+        "category": "inconclusive",
+        "frame_count": 4,
+        "avg_ai_score": 0.433,
+        "avg_deepfake_score": 0.016,
+        "max_score": 0.4803,
+        "representative_timestamp_s": 32.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 4 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 33.0,
+        "end_time_s": 34.0,
+        "category": "ai_generated",
+        "frame_count": 1,
+        "avg_ai_score": 0.6996,
+        "avg_deepfake_score": 0.0,
+        "max_score": 0.6996,
+        "representative_timestamp_s": 33.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 34.0,
+        "end_time_s": 36.0,
+        "category": "inconclusive",
+        "frame_count": 2,
+        "avg_ai_score": 0.4093,
+        "avg_deepfake_score": 0.0618,
+        "max_score": 0.4102,
+        "representative_timestamp_s": 35.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 2 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 36.0,
+        "end_time_s": 37.0,
+        "category": "ai_generated",
+        "frame_count": 1,
+        "avg_ai_score": 0.7114,
+        "avg_deepfake_score": 0.0388,
+        "max_score": 0.7114,
+        "representative_timestamp_s": 36.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 37.0,
+        "end_time_s": 38.0,
+        "category": "no_anomaly",
+        "frame_count": 1,
+        "avg_ai_score": 0.3772,
+        "avg_deepfake_score": 0.0022,
+        "max_score": 0.3772,
+        "representative_timestamp_s": 37.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "No strong anomaly detected in sampled frames. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 38.0,
+        "end_time_s": 39.0,
+        "category": "ai_generated",
+        "frame_count": 1,
+        "avg_ai_score": 0.5241,
+        "avg_deepfake_score": null,
+        "max_score": 0.5241,
+        "representative_timestamp_s": 38.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 39.0,
+        "end_time_s": 40.0,
+        "category": "inconclusive",
+        "frame_count": 1,
+        "avg_ai_score": 0.4671,
+        "avg_deepfake_score": null,
+        "max_score": 0.4671,
+        "representative_timestamp_s": 39.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 40.0,
+        "end_time_s": 47.0,
+        "category": "ai_generated",
+        "frame_count": 7,
+        "avg_ai_score": 0.7375,
+        "avg_deepfake_score": 0.0518,
+        "max_score": 0.8839,
+        "representative_timestamp_s": 45.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 7 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 47.0,
+        "end_time_s": 48.0,
+        "category": "inconclusive",
+        "frame_count": 1,
+        "avg_ai_score": 0.4943,
+        "avg_deepfake_score": 0.0406,
+        "max_score": 0.4943,
+        "representative_timestamp_s": 47.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 48.0,
+        "end_time_s": 49.0,
+        "category": "ai_generated",
+        "frame_count": 1,
+        "avg_ai_score": 0.9339,
+        "avg_deepfake_score": null,
+        "max_score": 0.9339,
+        "representative_timestamp_s": 48.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 1 sampled frame(s); unsampled intermediate frames were not evaluated."
+      },
+      {
+        "start_time_s": 49.0,
+        "end_time_s": 50.5,
+        "category": "inconclusive",
+        "frame_count": 2,
+        "avg_ai_score": 0.4892,
+        "avg_deepfake_score": 0.058,
+        "max_score": 0.4899,
+        "representative_timestamp_s": 50.0,
+        "representative_frame_key": null,
+        "representative_heatmap_key": null,
+        "notes": "Sampled frame score(s) near decision threshold (inconclusive). Approximate interval derived from 2 sampled frame(s); unsampled intermediate frames were not evaluated."
+      }
+    ]
+  }
+}

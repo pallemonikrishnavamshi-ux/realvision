@@ -1,6 +1,6 @@
 {
   "evaluated": true,
-  "generated_at": "2026-12-26T09:17:27.633088+00:00",
+  "generated_at": "2026-12-26T10:30:50.031072+00:00",
   "dataset": {
     "name": "Hemg/AI-Generated-vs-Real-Images-Datasets",
     "source": "https://huggingface.co/datasets/Hemg/AI-Generated-vs-Real-Images-Datasets",
@@ -15,13 +15,55 @@
   },
   "models": [
     {
+      "model_id": "truepixel/vit-50-50-ensemble",
+      "display_name": "ViT 50/50 Ensemble (CF + dima806)",
+      "task": "ai_generated",
+      "architecture": "Equal-weight ensemble: ViT-Small (384px) + ViT-Base (224px)",
+      "parameter_count": 107612163,
+      "model_size_mb": 410.55,
+      "selected": true,
+      "dataset_name": "Hemg/AI-Generated-vs-Real-Images-Datasets (held-out)",
+      "sample_count": 100,
+      "class_distribution": {
+        "real": 50,
+        "ai_fake": 50
+      },
+      "device": "cpu",
+      "threshold": 0.4,
+      "accuracy": 0.94,
+      "precision": 0.94,
+      "recall": 0.94,
+      "f1_score": 0.94,
+      "roc_auc": 0.986,
+      "false_positive_rate": 0.06,
+      "false_negative_rate": 0.06,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            47,
+            3
+          ],
+          [
+            3,
+            47
+          ]
+        ]
+      },
+      "avg_latency_ms": 1254.05,
+      "median_latency_ms": 1254.05
+    },
+    {
       "model_id": "buildborderless/CommunityForensics-DeepfakeDet-ViT",
       "display_name": "CommunityForensics ViT-Small",
       "task": "ai_generated",
       "architecture": "ViTForImageClassification (vit_small_patch16_384)",
       "parameter_count": 21811969,
       "model_size_mb": 83.23,
-      "selected": true,
+      "selected": false,
       "dataset_name": "Hemg/AI-Generated-vs-Real-Images-Datasets",
       "sample_count": 60,
       "class_distribution": {

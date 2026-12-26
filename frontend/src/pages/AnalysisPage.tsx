@@ -23,6 +23,8 @@ import {
   verdictMeta,
 } from '../utils/format';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { VideoDurationDonut } from '../components/VideoDurationDonut';
+import { computeVideoDurationBreakdown } from '../utils/videoBreakdown';
 
 interface AnalysisPageProps {
   onTitleChange: (title: string) => void;
@@ -253,6 +255,10 @@ export function AnalysisPage({
   const suspDuration = Number(data.metadata_json?.suspicious_duration_s ?? 0);
   const suspiciousSegments = data.video_segments.filter((s) =>
     ['ai_generated', 'facial_manipulation', 'inconclusive'].includes(s.category)
+  );
+  const durationBreakdown = useMemo(
+    () => (data.media_type === 'video' ? computeVideoDurationBreakdown(data.video_segments, totalDuration) : []),
+    [data.media_type, data.video_segments, totalDuration]
   );
 
   return (
@@ -804,6 +810,18 @@ export function AnalysisPage({
                 ))}
               </div>
             </div>
+
+            {durationBreakdown.length > 0 && (
+              <div className="mt-4">
+                <VideoDurationDonut
+                  buckets={durationBreakdown}
+                  totalDurationS={totalDuration}
+                  onSelectBucket={(b) => {
+                    if (b.firstSegment) seekTo(b.firstSegment);
+                  }}
+                />
+              </div>
+            )}
           </div>
 
           {/* Clickable intervals table */}

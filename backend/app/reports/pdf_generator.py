@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from typing import Any, List, Optional
 
 from PIL import Image as PILImage
+from reportlab.graphics.charts.piecharts import Pie
+from reportlab.graphics.shapes import Circle, Drawing, String
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -72,6 +74,109 @@ def _format_ts(seconds: float) -> str:
     m = int(seconds // 60)
     s = seconds - m * 60
     return f"{m:02d}:{s:05.2f}"
+
+
+def compute_video_duration_breakdown(segments: List[Any], total_duration_s: float) -> List[dict]:
+    """
+    Computes exact non-overlapping duration percentages across 4 categories
+    summing to 100.0% of total video duration. Works for historical reports too.
+    """
+    safe_total = total_duration_s if total_duration_s > 0 else max((float(s.end_time_s) for s in segments), default=0.0)
+    durations = {"ai_generated": 0.0, "no_anomaly": 0.0, "inconclusive": 0.0, "unanalyzed": 0.0}
+
+    cursor = 0.0
+    for seg in sorted(segments, key=lambda x: float(x.start_time_s)):
+        start = max(cursor, max(0.0, float(seg.start_time_s)))
+        end = min(safe_total, float(seg.end_time_s)) if safe_total > 0 else float(seg.end_time_s)
+        if end <= start:
+            continue
+        cursor = end
+        length = end - start
+        if seg.category in ("ai_generated", "facial_manipulation"):
+            durations["ai_generated"] += length
+        elif seg.category == "no_anomaly":
+            durations["no_anomaly"] += length
+        elif seg.category == "inconclusive":
+            durations["inconclusive"] += length
+        else:
+            durations["unanalyzed"] += length
+
+    covered = sum(durations.values())
+    if safe_total > covered:
+        durations["unanalyzed"] += safe_total - covered
+
+    denom = safe_total if safe_total > 0 else 1.0
+    rounded = {k: round((v / denom) * 100.0, 1) for k, v in durations.items()}
+    diff = round(100.0 - sum(rounded.values()), 1)
+    if safe_total > 0 and abs(diff) > 0:
+        largest = max(durations, key=lambda k: durations[k])
+        rounded[largest] = max(0.0, round(rounded[largest] + diff, 1))
+
+    has_face = any(s.category == "facial_manipulation" for s in segments)
+    return [
+        {
+            "key": "ai_generated",
+            "label": "Potential AI-generated / manipulated content" if has_face else "Potential AI-generated content",
+            "color": colors.HexColor("#EF4444"),
+            "hex": "#EF4444",
+            "duration_s": round(durations["ai_generated"], 2),
+            "percentage": rounded["ai_generated"] if safe_total > 0 else 0.0,
+        },
+        {
+            "key": "no_anomaly",
+            "label": "No strong anomaly detected",
+            "color": colors.HexColor("#10B981"),
+            "hex": "#10B981",
+            "duration_s": round(durations["no_anomaly"], 2),
+            "percentage": rounded["no_anomaly"] if safe_total > 0 else 0.0,
+        },
+        {
+            "key": "inconclusive",
+            "label": "Inconclusive content",
+            "color": colors.HexColor("#EAB308"),
+            "hex": "#EAB308",
+            "duration_s": round(durations["inconclusive"], 2),
+            "percentage": rounded["inconclusive"] if safe_total > 0 else 0.0,
+        },
+        {
+            "key": "unanalyzed",
+            "label": "Unanalyzed content",
+            "color": colors.HexColor("#94A3B8"),
+            "hex": "#94A3B8",
+            "duration_s": round(durations["unanalyzed"], 2),
+            "percentage": rounded["unanalyzed"] if safe_total > 0 else 0.0,
+        },
+    ]
+
+
+def _build_donut_drawing(buckets: List[dict]) -> Drawing:
+    d = Drawing(120, 110)
+    non_zero = [b for b in buckets if b["percentage"] > 0]
+    if non_zero:
+        pie = Pie()
+        pie.x = 12
+        pie.y = 7
+        pie.width = 96
+        pie.height = 96
+        pie.data = [b["percentage"] for b in non_zero]
+        pie.labels = None
+        pie.sideLabels = 0
+        pie.startAngle = 90
+        pie.direction = "clockwise"
+        pie.slices.strokeWidth = 0.5
+        pie.slices.strokeColor = colors.white
+        for i, b in enumerate(non_zero):
+            pie.slices[i].fillColor = b["color"]
+        d.add(pie)
+    else:
+        d.add(Circle(60, 55, 48, fillColor=SLATE_200, strokeColor=colors.white, strokeWidth=0.5))
+
+    # Inner white circle turns Pie into Donut
+    d.add(Circle(60, 55, 29, fillColor=colors.white, strokeColor=None))
+    flagged = next((b["percentage"] for b in buckets if b["key"] == "ai_generated"), 0.0)
+    d.add(String(60, 56, f"{flagged:.1f}%", fontName="Helvetica-Bold", fontSize=11, fillColor=SLATE_900, textAnchor="middle"))
+    d.add(String(60, 44, "Est. flagged", fontName="Helvetica", fontSize=6.5, fillColor=SLATE_600, textAnchor="middle"))
+    return d
 
 
 def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
@@ -273,10 +378,47 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
                 story.append(Paragraph(f"<b>{e.label}:</b> {e.explanation}", s_muted))
                 story.append(Spacer(1, 2.5))
 
-    # 3. Video Segments Table (repeatRows=1 + wrapped)
+    # 3. Video Segments Table + Donut Percentage Breakdown (repeatRows=1 + wrapped)
     if session.media_type == "video":
-        story.append(Paragraph("3. Temporal Intervals (Approximate — Based on Sampled Frames)", s_h2))
+        story.append(Paragraph("3. Estimated Content Breakdown &amp; Temporal Intervals", s_h2))
         if session.video_segments:
+            total_dur = float((session.metadata_json or {}).get("duration_s") or 0.0)
+            buckets = compute_video_duration_breakdown(session.video_segments, total_dur)
+            donut = _build_donut_drawing(buckets)
+
+            bd_rows = [[
+                Paragraph("Category", s_hdr),
+                Paragraph("Duration", s_hdr),
+                Paragraph("Percentage", s_hdr),
+            ]]
+            for b in buckets:
+                bd_rows.append([
+                    Paragraph(f"<font color='{b['hex']}'>■</font> {b['label']}", s_cell),
+                    Paragraph(f"{b['duration_s']:.2f} s", s_cell),
+                    Paragraph(f"<b>{b['percentage']:.1f}%</b>", s_cell),
+                ])
+            bd_rows.append([
+                Paragraph("<b>Total Video Duration</b>", s_cell),
+                Paragraph(f"<b>{(total_dur if total_dur > 0 else sum(b['duration_s'] for b in buckets)):.2f} s</b>", s_cell),
+                Paragraph("<b>100.0%</b>", s_cell),
+            ])
+            bdt = Table(bd_rows, colWidths=[8.0 * cm, 2.5 * cm, 2.5 * cm])
+            bdt.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), SLATE_900),
+                ("BACKGROUND", (0, -1), (-1, -1), SLATE_50),
+                ("GRID", (0, 0), (-1, -1), 0.5, SLATE_200),
+                ("PADDING", (0, 0), (-1, -1), 4),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ]))
+            combo = Table([[donut, bdt]], colWidths=[4.8 * cm, 13.0 * cm])
+            combo.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 0), (0, 0), "CENTER")]))
+            story.append(combo)
+            story.append(Paragraph(
+                "Note: Percentages are estimated strictly from non-overlapping sampled-frame intervals divided by total video duration. "
+                "They do NOT represent model confidence scores or definitive proof of authenticity.",
+                ParagraphStyle("BdNote", parent=s_muted, fontSize=7.1, spaceBefore=3, spaceAfter=7),
+            ))
+
             seg_rows = [[
                 Paragraph("Interval", s_hdr),
                 Paragraph("Category", s_hdr),

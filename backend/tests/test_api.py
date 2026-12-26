@@ -130,6 +130,25 @@ def test_video_segment_aggregation_unit():
     assert segs[2]["end_time_s"] == 5.0
 
 
+def test_video_duration_breakdown_non_overlapping():
+    from types import SimpleNamespace
+    from app.reports.pdf_generator import compute_video_duration_breakdown
+
+    segs = [
+        SimpleNamespace(start_time_s=0.0, end_time_s=6.0, category="ai_generated"),
+        SimpleNamespace(start_time_s=5.0, end_time_s=10.0, category="no_anomaly"),  # intentional overlap
+        SimpleNamespace(start_time_s=10.0, end_time_s=11.0, category="inconclusive"),
+    ]
+    buckets = compute_video_duration_breakdown(segs, total_duration_s=12.53)
+    by_key = {b["key"]: b for b in buckets}
+    # AI=6.0, NoAnomaly=4.0 (clipped from 5..10), Inconclusive=1.0, Unanalyzed=1.53
+    assert by_key["ai_generated"]["duration_s"] == 6.0
+    assert by_key["no_anomaly"]["duration_s"] == 4.0
+    assert by_key["inconclusive"]["duration_s"] == 1.0
+    assert abs(by_key["unanalyzed"]["duration_s"] - 1.53) < 0.01
+    assert abs(sum(b["percentage"] for b in buckets) - 100.0) < 0.05
+
+
 def test_upload_validation_rejections(client: TestClient):
     # Unsupported extension
     r = client.post("/api/analysis/image", files={"file": ("malware.exe", b"MZ1234567890", "application/octet-stream")})

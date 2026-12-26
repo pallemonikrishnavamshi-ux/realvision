@@ -17,12 +17,28 @@ export interface VideoDurationBucket {
  * Guarantees all 4 categories sum to 100.0% of total video duration.
  */
 export function computeVideoDurationBreakdown(
-  segments: VideoSegment[],
-  totalDurationS: number
+  segments: VideoSegment[] | null | undefined,
+  totalDurationS: number | null | undefined
 ): VideoDurationBucket[] {
-  const safeTotal = totalDurationS > 0
-    ? totalDurationS
-    : segments.reduce((acc, s) => Math.max(acc, s.end_time_s), 0);
+  const safeSegments = Array.isArray(segments)
+    ? segments.filter(
+        (s) =>
+          s != null &&
+          typeof s.start_time_s === 'number' &&
+          Number.isFinite(s.start_time_s) &&
+          typeof s.end_time_s === 'number' &&
+          Number.isFinite(s.end_time_s) &&
+          s.end_time_s > s.start_time_s
+      )
+    : [];
+
+  const parsedTotal =
+    typeof totalDurationS === 'number' && Number.isFinite(totalDurationS) && totalDurationS > 0
+      ? totalDurationS
+      : 0;
+  const safeTotal = parsedTotal > 0
+    ? parsedTotal
+    : safeSegments.reduce((acc, s) => Math.max(acc, s.end_time_s), 0);
 
   const durations: Record<BreakdownKey, number> = {
     ai_generated: 0,
@@ -38,7 +54,7 @@ export function computeVideoDurationBreakdown(
   };
 
   // Sweep-line merge guard so overlapping timestamps can never be double-counted
-  const sorted = [...segments].sort((a, b) => a.start_time_s - b.start_time_s);
+  const sorted = [...safeSegments].sort((a, b) => a.start_time_s - b.start_time_s);
   let cursor = 0;
   for (const seg of sorted) {
     const start = Math.max(cursor, Math.max(0, seg.start_time_s));
@@ -90,7 +106,7 @@ export function computeVideoDurationBreakdown(
     rounded[largest] = Math.max(0, Math.round((rounded[largest] + diff) * 10) / 10);
   }
 
-  const hasFaceFlag = segments.some((s) => s.category === 'facial_manipulation');
+  const hasFaceFlag = safeSegments.some((s) => s.category === 'facial_manipulation');
   return [
     {
       key: 'ai_generated',

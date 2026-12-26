@@ -83,17 +83,26 @@ export function AnalysisPage({
   const [activeSegId, setActiveSegId] = useState<string | null>(null);
   const [showSegHeatmap, setShowSegHeatmap] = useState(false);
 
+  // Missing media fallback state (legacy records or deleted artifacts)
+  const [mediaError, setMediaError] = useState(false);
+  const [heatmapError, setHeatmapError] = useState(false);
+
   const load = async (targetId: string) => {
     setLoading(true);
     setError(null);
+    setData(null);
+    setMediaError(false);
+    setHeatmapError(false);
+    setActiveSegId(null);
     try {
       const detail = await api.getAnalysis(targetId);
       setData(detail);
-      setTitleDraft(detail.title);
-      onTitleChange(detail.title);
+      setTitleDraft(detail.title || detail.original_filename || 'Untitled Analysis');
+      onTitleChange(detail.title || detail.original_filename || 'Untitled Analysis');
       // Pick available heatmap source cleanly
-      const hasAiHm = detail.evidence_items.some((e) => e.evidence_type === 'ai_heatmap');
-      const hasFaceHm = detail.evidence_items.some((e) => e.evidence_type === 'face_gradcam');
+      const evItems = Array.isArray(detail.evidence_items) ? detail.evidence_items : [];
+      const hasAiHm = evItems.some((e) => e.evidence_type === 'ai_heatmap');
+      const hasFaceHm = evItems.some((e) => e.evidence_type === 'face_gradcam');
       setHeatmapSource(hasAiHm ? 'ai' : hasFaceHm ? 'face' : 'ai');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load analysis session.');
@@ -163,11 +172,30 @@ export function AnalysisPage({
 
   const evMap = useMemo(() => {
     const map: Record<string, ForensicEvidence> = {};
-    for (const item of data?.evidence_items ?? []) {
-      map[item.evidence_type] = item;
+    const items = Array.isArray(data?.evidence_items) ? data.evidence_items : [];
+    for (const item of items) {
+      if (item && item.evidence_type) {
+        map[item.evidence_type] = item;
+      }
     }
     return map;
   }, [data]);
+
+  // Derived video values and breakdown MUST be computed before any early return
+  // (React Rules of Hooks: calling useMemo after conditional returns crashes the page).
+  const safeResults = Array.isArray(data?.results) ? data.results : [];
+  const safeVideoSegments = Array.isArray(data?.video_segments) ? data.video_segments : [];
+  const safeMeta = (data?.metadata_json && typeof data.metadata_json === 'object' ? data.metadata_json : {}) as Record<string, unknown>;
+  const rawTotalDuration = Number(safeMeta.duration_s ?? 0);
+  const totalDuration = Number.isFinite(rawTotalDuration) && rawTotalDuration > 0 ? rawTotalDuration : 0;
+
+  const durationBreakdown = useMemo(
+    () =>
+      data?.media_type === 'video' && (safeVideoSegments.length > 0 || totalDuration > 0)
+        ? computeVideoDurationBreakdown(safeVideoSegments, totalDuration)
+        : [],
+    [data?.media_type, safeVideoSegments, totalDuration]
+  );
 
   const seekTo = (seg: VideoSegment) => {
     setActiveSegId(seg.id);
@@ -211,19 +239,34 @@ export function AnalysisPage({
   }
 
   if (error || !data) {
+    const isNotFound = /not found|404/i.test(error || '');
     return (
       <div className="mx-auto max-w-2xl px-4 py-16 text-center">
         <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-red-50 text-red-600 dark:bg-red-950/40">
           <AlertCircle className="h-5 w-5" />
         </div>
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Unable to load analysis</h2>
-        <p className="mt-1 text-sm text-slate-500">{error || 'Session not found.'}</p>
-        <button
-          onClick={() => navigate('/')}
-          className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#4F46E5] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#4338CA]"
-        >
-          <Plus className="h-3.5 w-3.5" /> New Analysis
-        </button>
+        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+          {isNotFound ? 'Analysis not found' : 'Unable to load analysis'}
+        </h2>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          {error || 'This saved analysis session could not be found.'}
+        </p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {id && !isNotFound && (
+            <button
+              onClick={() => load(id)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Retry
+            </button>
+          )}
+          <button
+            onClick={() => navigate('/')}
+            className="inline-flex items-center gap-1.5 rounded-md bg-[#4F46E5] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#4338CA]"
+          >
+            <Plus className="h-3.5 w-3.5" /> New Analysis
+          </button>
+        </div>
       </div>
     );
   }
@@ -233,6 +276,7 @@ export function AnalysisPage({
   const rawHeatmapUrl = resolveApiUrl(
     heatmapSource === 'face' ? evMap.face_gradcam?.visualization_url : evMap.ai_heatmap?.visualization_url
   );
+  const aiModelResult = safeResults.find((r) => r.task === 'ai_generated');
   const hasAiHm = Boolean(evMap.ai_heatmap?.visualization_url);
   const hasFaceHm = Boolean(evMap.face_gradcam?.visualization_url);
   const elaEv = evMap.ela;
@@ -240,25 +284,26 @@ export function AnalysisPage({
   const noiseEv = evMap.noise_consistency;
   const exifEv = evMap.exif;
   const regEv = evMap.regional_score_map;
-  const regMeasurements = (regEv?.measurements ?? {}) as Record<string, unknown>;
-  const regRegions = (regMeasurements.regions ?? []) as Array<Record<string, unknown>>;
-  const exifMeasurements = (exifEv?.measurements ?? {}) as Record<string, unknown>;
-  const exifFields = (exifMeasurements.fields ?? {}) as Record<string, string>;
+  const regMeasurements = (regEv?.measurements && typeof regEv.measurements === 'object' ? regEv.measurements : {}) as Record<string, unknown>;
+  const regRegions = (Array.isArray(regMeasurements.regions) ? regMeasurements.regions : []) as Array<Record<string, unknown>>;
+  const exifMeasurements = (exifEv?.measurements && typeof exifEv.measurements === 'object' ? exifEv.measurements : {}) as Record<string, unknown>;
+  const exifFields = (exifMeasurements.fields && typeof exifMeasurements.fields === 'object' ? exifMeasurements.fields : {}) as Record<string, string>;
 
-  const totalDuration = Number(data.metadata_json?.duration_s ?? 0);
-  const analyzedFrames = Number(data.metadata_json?.analyzed_frames ?? 0);
-  const flaggedFrames = data.metadata_json?.flagged_frames !== undefined ? Number(data.metadata_json.flagged_frames) : null;
-  const inconclusiveDur = data.metadata_json?.inconclusive_duration_s !== undefined ? Number(data.metadata_json.inconclusive_duration_s) : null;
-  const sceneCount = data.metadata_json?.scene_count !== undefined ? Number(data.metadata_json.scene_count) : null;
-  const avgAiScore = typeof data.metadata_json?.avg_ai_score === 'number' ? data.metadata_json.avg_ai_score : null;
-  const sampleFps = Number(data.metadata_json?.sample_fps ?? 1);
-  const suspDuration = Number(data.metadata_json?.suspicious_duration_s ?? 0);
-  const suspiciousSegments = data.video_segments.filter((s) =>
+  const analyzedFrames = Number.isFinite(Number(safeMeta.analyzed_frames)) ? Number(safeMeta.analyzed_frames) : 0;
+  const flaggedFrames = safeMeta.flagged_frames !== undefined && safeMeta.flagged_frames !== null && Number.isFinite(Number(safeMeta.flagged_frames))
+    ? Number(safeMeta.flagged_frames)
+    : null;
+  const inconclusiveDur = safeMeta.inconclusive_duration_s !== undefined && safeMeta.inconclusive_duration_s !== null && Number.isFinite(Number(safeMeta.inconclusive_duration_s))
+    ? Number(safeMeta.inconclusive_duration_s)
+    : null;
+  const sceneCount = safeMeta.scene_count !== undefined && safeMeta.scene_count !== null && Number.isFinite(Number(safeMeta.scene_count))
+    ? Number(safeMeta.scene_count)
+    : null;
+  const avgAiScore = typeof safeMeta.avg_ai_score === 'number' && Number.isFinite(safeMeta.avg_ai_score) ? safeMeta.avg_ai_score : null;
+  const sampleFps = Number.isFinite(Number(safeMeta.sample_fps)) && Number(safeMeta.sample_fps) > 0 ? Number(safeMeta.sample_fps) : 1;
+  const suspDuration = Number.isFinite(Number(safeMeta.suspicious_duration_s)) ? Number(safeMeta.suspicious_duration_s) : 0;
+  const suspiciousSegments = safeVideoSegments.filter((s) =>
     ['ai_generated', 'facial_manipulation', 'inconclusive'].includes(s.category)
-  );
-  const durationBreakdown = useMemo(
-    () => (data.media_type === 'video' ? computeVideoDurationBreakdown(data.video_segments, totalDuration) : []),
-    [data.media_type, data.video_segments, totalDuration]
   );
 
   return (
@@ -367,12 +412,12 @@ export function AnalysisPage({
         )}
 
         {/* Model Results Strip */}
-        {data.results.length > 0 && (
+        {safeResults.length > 0 && (
           <div className="mt-5 grid gap-3 sm:grid-cols-2">
-            {data.results.map((r) => {
-              const rd = (r.result_data ?? {}) as Record<string, unknown>;
-              const fakeProb = typeof rd.fake_probability === 'number' ? rd.fake_probability : null;
-              const maxFakeProb = typeof rd.max_fake_probability === 'number' ? rd.max_fake_probability : null;
+            {safeResults.map((r) => {
+              const rd = (r.result_data && typeof r.result_data === 'object' ? r.result_data : {}) as Record<string, unknown>;
+              const fakeProb = typeof rd.fake_probability === 'number' && Number.isFinite(rd.fake_probability) ? rd.fake_probability : null;
+              const maxFakeProb = typeof rd.max_fake_probability === 'number' && Number.isFinite(rd.max_fake_probability) ? rd.max_fake_probability : null;
               const scoreToShow = fakeProb ?? maxFakeProb;
               const rm = verdictMeta(r.prediction || r.status);
               return (
@@ -389,15 +434,15 @@ export function AnalysisPage({
                     </span>
                   </div>
                   <div className="mt-1.5 flex items-baseline justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{r.model_name}</span>
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{r.model_name || 'Unknown model'}</span>
                     <span className="text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                       {scoreToShow !== null ? formatPercent(scoreToShow) : '—'}
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    <span>v{r.model_version}</span>
-                    {r.threshold !== null && <span>Threshold: {r.threshold.toFixed(2)}</span>}
-                    {r.inference_duration_ms !== null && <span>{r.inference_duration_ms.toFixed(0)} ms</span>}
+                    {r.model_version && <span>v{r.model_version.replace(/^v/i, '')}</span>}
+                    {typeof r.threshold === 'number' && Number.isFinite(r.threshold) && <span>Threshold: {r.threshold.toFixed(2)}</span>}
+                    {typeof r.inference_duration_ms === 'number' && Number.isFinite(r.inference_duration_ms) && <span>{r.inference_duration_ms.toFixed(0)} ms</span>}
                     {typeof rd.parameter_count === 'number' && <span>{formatParams(rd.parameter_count)} params</span>}
                   </div>
                   {typeof rd.cf_fake_probability === 'number' && typeof rd.dima806_fake_probability === 'number' && (
@@ -540,12 +585,24 @@ export function AnalysisPage({
 
             {/* Viewer surface */}
             {visualTab === 'overlay' && (
-              <div className="relative mx-auto flex max-h-[520px] max-w-3xl items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-950/5 dark:border-slate-800 dark:bg-slate-950">
-                <img src={originalUrl} alt="Original" className="max-h-[520px] w-full object-contain" />
-                {rawHeatmapUrl && (
+              <div className="relative mx-auto flex max-h-[520px] min-h-[180px] max-w-3xl items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-950/5 dark:border-slate-800 dark:bg-slate-950">
+                {originalUrl && !mediaError ? (
+                  <img
+                    src={originalUrl}
+                    alt="Original"
+                    onError={() => setMediaError(true)}
+                    className="max-h-[520px] w-full object-contain"
+                  />
+                ) : (
+                  <div className="px-4 py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+                    Uploaded media file is unavailable for this saved analysis.
+                  </div>
+                )}
+                {rawHeatmapUrl && !heatmapError && !mediaError && (
                   <img
                     src={rawHeatmapUrl}
                     alt="Influence Heatmap"
+                    onError={() => setHeatmapError(true)}
                     className="pointer-events-none absolute inset-0 h-full w-full object-contain mix-blend-multiply dark:mix-blend-screen"
                     style={{ opacity: overlayOpacity }}
                   />
@@ -617,7 +674,9 @@ export function AnalysisPage({
                     )}
                   </div>
                   <figcaption className="text-center text-xs text-slate-500">
-                    {heatmapSource === 'face' ? 'EfficientNet-B4 Grad-CAM (conv_head)' : 'CommunityForensics ViT Attribution'}
+                    {heatmapSource === 'face'
+                      ? 'EfficientNet-B4 Grad-CAM (conv_head)'
+                      : `${aiModelResult?.model_name || 'AI Model'} Attribution`}
                   </figcaption>
                 </figure>
               </div>
@@ -769,7 +828,19 @@ export function AnalysisPage({
             </div>
 
             <div className="overflow-hidden rounded-lg border border-slate-200 bg-black dark:border-slate-800">
-              <video ref={videoRef} src={originalUrl} controls className="max-h-[420px] w-full" />
+              {originalUrl && !mediaError ? (
+                <video
+                  ref={videoRef}
+                  src={originalUrl}
+                  controls
+                  onError={() => setMediaError(true)}
+                  className="max-h-[420px] w-full"
+                />
+              ) : (
+                <div className="flex h-48 items-center justify-center px-4 text-center text-xs text-slate-400">
+                  Uploaded video file is unavailable for this saved analysis. Saved timestamps and report data remain intact below.
+                </div>
+              )}
             </div>
 
             {/* Colour-coded Timeline */}
@@ -779,27 +850,33 @@ export function AnalysisPage({
                 <span>Click any interval to seek video</span>
                 <span>{formatTimestamp(totalDuration)}</span>
               </div>
-              <div className="flex h-7 w-full overflow-hidden rounded-md border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
-                {data.video_segments.map((seg) => {
-                  const widthPct =
-                    totalDuration > 0
-                      ? ((seg.end_time_s - seg.start_time_s) / totalDuration) * 100
-                      : 100 / Math.max(1, data.video_segments.length);
-                  const active = activeSegId === seg.id;
-                  return (
-                    <button
-                      key={seg.id}
-                      onClick={() => seekTo(seg)}
-                      title={`${formatTimestamp(seg.start_time_s)}–${formatTimestamp(seg.end_time_s)} · ${TIMELINE_LABELS[seg.category] || seg.category}`}
-                      className={`h-full transition-opacity hover:opacity-85 ${active ? 'ring-2 ring-inset ring-white' : ''}`}
-                      style={{
-                        width: `${Math.max(1.5, widthPct)}%`,
-                        backgroundColor: TIMELINE_COLORS[seg.category] || '#94A3B8',
-                      }}
-                    />
-                  );
-                })}
-              </div>
+              {safeVideoSegments.length > 0 ? (
+                <div className="flex h-7 w-full overflow-hidden rounded-md border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+                  {safeVideoSegments.map((seg) => {
+                    const widthPct =
+                      totalDuration > 0
+                        ? ((seg.end_time_s - seg.start_time_s) / totalDuration) * 100
+                        : 100 / Math.max(1, safeVideoSegments.length);
+                    const active = activeSegId === seg.id;
+                    return (
+                      <button
+                        key={seg.id}
+                        onClick={() => seekTo(seg)}
+                        title={`${formatTimestamp(seg.start_time_s)}–${formatTimestamp(seg.end_time_s)} · ${TIMELINE_LABELS[seg.category] || seg.category}`}
+                        className={`h-full transition-opacity hover:opacity-85 ${active ? 'ring-2 ring-inset ring-white' : ''}`}
+                        style={{
+                          width: `${Math.max(1.5, widthPct)}%`,
+                          backgroundColor: TIMELINE_COLORS[seg.category] || '#94A3B8',
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-400">
+                  Timeline interval data is not available for this analysis version.
+                </div>
+              )}
 
               <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400">
                 {Object.entries(TIMELINE_COLORS).map(([k, color]) => (
@@ -811,7 +888,7 @@ export function AnalysisPage({
               </div>
             </div>
 
-            {durationBreakdown.length > 0 && (
+            {durationBreakdown.length > 0 ? (
               <div className="mt-4">
                 <VideoDurationDonut
                   buckets={durationBreakdown}
@@ -820,6 +897,10 @@ export function AnalysisPage({
                     if (b.firstSegment) seekTo(b.firstSegment);
                   }}
                 />
+              </div>
+            ) : (
+              <div className="mt-4 rounded-lg border border-dashed border-slate-300 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-400">
+                Estimated video content breakdown: Not available for this analysis version.
               </div>
             )}
           </div>
@@ -852,31 +933,39 @@ export function AnalysisPage({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {data.video_segments.map((seg) => {
-                    const sm = verdictMeta(seg.category);
-                    return (
-                      <tr
-                        key={seg.id}
-                        className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
-                          activeSegId === seg.id ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''
-                        }`}
-                        onClick={() => seekTo(seg)}
-                      >
-                        <td className="px-3 py-2 font-mono font-medium text-[#4F46E5] dark:text-indigo-400">
-                          {formatTimestamp(seg.start_time_s)} – {formatTimestamp(seg.end_time_s)}
-                        </td>
-                        <td className="px-3 py-2">
-                          <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${sm.badgeClass}`}>
-                            {sm.shortLabel}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{seg.frame_count}</td>
-                        <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">{formatPercent(seg.avg_ai_score)}</td>
-                        <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">{formatPercent(seg.avg_deepfake_score)}</td>
-                        <td className="px-3 py-2 font-medium tabular-nums text-slate-900 dark:text-slate-100">{formatPercent(seg.max_score)}</td>
-                      </tr>
-                    );
-                  })}
+                  {safeVideoSegments.length > 0 ? (
+                    safeVideoSegments.map((seg) => {
+                      const sm = verdictMeta(seg.category);
+                      return (
+                        <tr
+                          key={seg.id}
+                          className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                            activeSegId === seg.id ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''
+                          }`}
+                          onClick={() => seekTo(seg)}
+                        >
+                          <td className="px-3 py-2 font-mono font-medium text-[#4F46E5] dark:text-indigo-400">
+                            {formatTimestamp(seg.start_time_s)} – {formatTimestamp(seg.end_time_s)}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${sm.badgeClass}`}>
+                              {sm.shortLabel}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{seg.frame_count}</td>
+                          <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">{formatPercent(seg.avg_ai_score)}</td>
+                          <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">{formatPercent(seg.avg_deepfake_score)}</td>
+                          <td className="px-3 py-2 font-medium tabular-nums text-slate-900 dark:text-slate-100">{formatPercent(seg.max_score)}</td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="px-3 py-4 text-center text-slate-500 dark:text-slate-400">
+                        Interval details are not available for this analysis version.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>

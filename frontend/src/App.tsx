@@ -6,6 +6,7 @@ import { AnalysisPage } from './pages/AnalysisPage';
 import { SavedReportsPage } from './pages/SavedReportsPage';
 import { ModelPerformancePage } from './pages/ModelPerformancePage';
 import { AboutPage } from './pages/AboutPage';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { api } from './services/api';
 import { AnalysisDetail, AnalysisSummary, HealthPayload } from './types';
 import { useTheme } from './hooks/useTheme';
@@ -76,44 +77,65 @@ function AppShell() {
       dark={dark}
       onToggleTheme={toggle}
     >
-      <Routes>
-        <Route
-          path="/"
-          element={
-            <HomePage
-              health={health}
-              onAnalysisCreated={handleCreated}
-              onHistoryRefresh={() => refreshHistory(searchQuery)}
-            />
-          }
-        />
-        <Route
-          path="/analysis/:id"
-          element={
-            <AnalysisPage
-              onTitleChange={setPageTitle}
-              onHeaderActions={setHeaderActions}
-              onHistoryRefresh={() => refreshHistory(searchQuery)}
-              onDeleteSession={handleDelete}
-              onRenameSession={handleRename}
-            />
-          }
-        />
-        <Route
-          path="/reports"
-          element={<SavedReportsPage history={history} onDeleteSession={handleDelete} />}
-        />
-        <Route path="/performance" element={<ModelPerformancePage />} />
-        <Route path="/about" element={<AboutPage />} />
-      </Routes>
+      <ErrorBoundary resetKey={location.pathname} fallbackTitle="Unable to render this view">
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <HomePage
+                health={health}
+                onAnalysisCreated={handleCreated}
+                onHistoryRefresh={() => refreshHistory(searchQuery)}
+              />
+            }
+          />
+          <Route
+            path="/analysis/:id"
+            element={
+              <AnalysisPage
+                onTitleChange={setPageTitle}
+                onHeaderActions={setHeaderActions}
+                onHistoryRefresh={() => refreshHistory(searchQuery)}
+                onDeleteSession={handleDelete}
+                onRenameSession={handleRename}
+              />
+            }
+          />
+          <Route
+            path="/reports"
+            element={<SavedReportsPage history={history} onDeleteSession={handleDelete} />}
+          />
+          <Route path="/performance" element={<ModelPerformancePage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route
+            path="*"
+            element={
+              <div className="mx-auto max-w-xl px-4 py-16 text-center">
+                <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Page not found</h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  The requested page does not exist.
+                </p>
+                <a
+                  href="/"
+                  className="mt-4 inline-flex items-center rounded-md bg-[#4F46E5] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#4338CA]"
+                >
+                  Return to New Analysis
+                </a>
+              </div>
+            }
+          />
+        </Routes>
+      </ErrorBoundary>
     </WorkspaceLayout>
   );
 }
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <AppShell />
-    </BrowserRouter>
+    <ErrorBoundary fallbackTitle="TRUEPIXEL encountered an unexpected error">
+      <BrowserRouter>
+        <AppShell />
+      </BrowserRouter>
+    </ErrorBoundary>
   );
 }

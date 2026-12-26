@@ -1,12 +1,14 @@
 import { AnalysisSummary } from '../types';
 
-export function formatBytes(bytes: number): string {
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function formatTimestamp(seconds: number): string {
+export function formatTimestamp(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '00:00';
   const s = Math.max(0, seconds);
   const mins = Math.floor(s / 60);
   const secs = Math.floor(s % 60);
@@ -134,8 +136,10 @@ export function groupSessionsByDate(items: AnalysisSummary[]): { label: string; 
     .map(([label, list]) => ({ label, items: list }));
 }
 
-export function formatRelativeDate(iso: string): string {
+export function formatRelativeDate(iso: string | null | undefined): string {
+  if (!iso) return '—';
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
   return d.toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',

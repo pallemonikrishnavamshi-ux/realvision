@@ -1,0 +1,152 @@
+{
+  "krishnabrid.jpeg": {
+    "sha256": "4246a6fdceae10addbbb529e5e649b5088cd1b809b5b819415a3b90153014df3",
+    "dimensions": [
+      1600,
+      1200
+    ],
+    "elapsed_s": 17.51,
+    "global": {
+      "task": "ai_generated",
+      "model_name": "Calibrated ViT Ensemble (CF + dima806)",
+      "model_version": "v3.0-platt-cal",
+      "status": "completed",
+      "prediction": "no_anomaly_detected",
+      "confidence": 0.6964,
+      "threshold": 0.5,
+      "inference_duration_ms": 1380.67,
+      "result_data": {
+        "model_id": "buildborderless/CommunityForensics-DeepfakeDet-ViT",
+        "secondary_model_id": "dima806/ai_vs_real_image_detection",
+        "ensemble_used": true,
+        "calibrated": true,
+        "calibration_method": "platt_logistic_scaling",
+        "ensemble_weights": {
+          "community_forensics": 0.5,
+          "dima806": 0.5
+        },
+        "architecture": "ViT-Small (384px) + ViT-Base (224px)",
+        "parameter_count": 107612163,
+        "raw_logit": -9.72856,
+        "fake_probability": 0.30364,
+        "real_probability": 0.69636,
+        "cf_fake_probability": 6e-05,
+        "cf_effective_probability": 6e-05,
+        "cf_calibrated_probability": 0.06687,
+        "dima806_fake_probability": 0.89422,
+        "dima806_calibrated_probability": 0.54041,
+        "disagreement_gap": 0.8942,
+        "high_disagreement": true,
+        "aspect_crop_scores": null,
+        "heatmap_method": "vit_gradient_weighted_patch_attribution"
+      }
+    },
+    "regional_summary": {
+      "tiles_analyzed": 6,
+      "persons_located": 1,
+      "flagged_region_count": 0,
+      "max_region_label": "r0c0",
+      "max_region_score": 0.3331
+    },
+    "face": {
+      "task": "facial_deepfake",
+      "model_name": "EfficientNet-B4 Deepfake Detector",
+      "model_version": "v4",
+      "status": "not_applicable",
+      "prediction": "not_applicable",
+      "confidence": null,
+      "threshold": 0.5,
+      "inference_duration_ms": 0.0,
+      "result_data": {
+        "model_id": "Fealtyy/deepfake-detector-efficientnet-b4",
+        "faces_detected": 0,
+        "face_detector": "haar_frontal_and_profile",
+        "reason": "No usable human face (frontal or side-profile) detected; face-specific deepfake detector skipped."
+      }
+    },
+    "verdict": "no_detected_anomaly",
+    "headline": "No Strong Anomaly Detected Within Analyzed Scope"
+  },
+  "checking.png": {
+    "sha256": "46e67a70e6a66ac903987a047ab1c4dd46a2e8c8bd6b996cce416ef9f591b2e6",
+    "dimensions": [
+      1630,
+      965
+    ],
+    "elapsed_s": 18.4,
+    "global": {
+      "task": "ai_generated",
+      "model_name": "Calibrated ViT Ensemble (CF + dima806)",
+      "model_version": "v3.0-platt-cal",
+      "status": "completed",
+      "prediction": "inconclusive",
+      "confidence": 0.5782,
+      "threshold": 0.5,
+      "inference_duration_ms": 886.37,
+      "result_data": {
+        "model_id": "buildborderless/CommunityForensics-DeepfakeDet-ViT",
+        "secondary_model_id": "dima806/ai_vs_real_image_detection",
+        "ensemble_used": true,
+        "calibrated": true,
+        "calibration_method": "platt_logistic_scaling",
+        "ensemble_weights": {
+          "community_forensics": 0.5,
+          "dima806": 0.5
+        },
+        "architecture": "ViT-Small (384px) + ViT-Base (224px)",
+        "parameter_count": 107612163,
+        "raw_logit": -7.70014,
+        "fake_probability": 0.42182,
+        "real_probability": 0.57818,
+        "cf_fake_probability": 0.00045,
+        "cf_effective_probability": 0.00045,
+        "cf_calibrated_probability": 0.12725,
+        "dima806_fake_probability": 0.9398,
+        "dima806_calibrated_probability": 0.71639,
+        "disagreement_gap": 0.9393,
+        "high_disagreement": true,
+        "aspect_crop_scores": null,
+        "heatmap_method": "vit_gradient_weighted_patch_attribution"
+      }
+    },
+    "regional_summary": {
+      "tiles_analyzed": 6,
+      "persons_located": 0,
+      "flagged_region_count": 6,
+      "max_region_label": "r1c2",
+      "max_region_score": 0.6847
+    },
+    "face": {
+      "task": "facial_deepfake",
+      "model_name": "EfficientNet-B4 Deepfake Detector",
+      "model_version": "v4",
+      "status": "completed",
+      "prediction": "no_anomaly_detected",
+      "confidence": 0.9701,
+      "threshold": 0.5,
+      "inference_duration_ms": 160.01,
+      "result_data": {
+        "model_id": "Fealtyy/deepfake-detector-efficientnet-b4",
+        "architecture": "EfficientNet-B4 (timm, 2-class head)",
+        "parameter_count": 17552202,
+        "faces_detected": 3,
+        "primary_face_bbox": [
+          869,
+          292,
+          1062,
+          485
+        ],
+        "face_detector": "haar_frontal_and_profile",
+        "face_detection_confidence": 0.95,
+        "fake_probability": 0.02992,
+        "real_probability": 0.97008,
+        "heatmap_method": "cnn_gradcam_conv_head"
+      }
+    },
+    "verdict": "potential_localized_manipulation",
+    "headline": "Potential Localized Manipulation / Regional Anomaly"
+  },
+  "test_2.jpeg": {
+    "status": "file_not_present"
+  }
+}

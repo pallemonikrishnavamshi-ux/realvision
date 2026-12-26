@@ -119,10 +119,10 @@ class FaceDetector:
             det_h, det_w = gray_det.shape[:2]
             ms = max(28, int(min_size_px * scale))
 
-            # 1. Frontal faces (default + alt2)
+            # 1. Frontal faces (default + alt2; minNeighbors=6 suppresses cartoon/UI false positives)
             if self.frontal_default is not None:
                 faces = self.frontal_default.detectMultiScale(
-                    gray_det, scaleFactor=1.1, minNeighbors=5, minSize=(ms, ms)
+                    gray_det, scaleFactor=1.1, minNeighbors=6, minSize=(ms, ms)
                 )
                 for (fx, fy, fw, fh) in faces:
                     raw_boxes.append((
@@ -132,7 +132,7 @@ class FaceDetector:
                     ))
             if not raw_boxes and self.frontal_alt2 is not None:
                 faces = self.frontal_alt2.detectMultiScale(
-                    gray_det, scaleFactor=1.1, minNeighbors=5, minSize=(ms, ms)
+                    gray_det, scaleFactor=1.1, minNeighbors=6, minSize=(ms, ms)
                 )
                 for (fx, fy, fw, fh) in faces:
                     raw_boxes.append((

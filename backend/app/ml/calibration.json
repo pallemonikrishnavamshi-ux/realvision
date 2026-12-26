@@ -1,0 +1,21 @@
+{
+  "method": "platt_logistic_scaling",
+  "fit_dataset": "Hemg/AI-Generated-vs-Real-Images-Datasets",
+  "fit_split": "validation_offsets_10000_120000",
+  "fit_n": 100,
+  "cf": {
+    "coef": 0.350183,
+    "intercept": 0.770951
+  },
+  "dima806": {
+    "coef": 1.24649,
+    "intercept": -2.498721
+  },
+  "ensemble_weights": {
+    "cf": 0.5,
+    "dima806": 0.5
+  },
+  "threshold": 0.5,
+  "inconclusive_margin": 0.08,
+  "disagreement_threshold": 0.5
+}

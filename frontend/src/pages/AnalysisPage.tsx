@@ -395,9 +395,22 @@ export function AnalysisPage({
                     {typeof rd.parameter_count === 'number' && <span>{formatParams(rd.parameter_count)} params</span>}
                   </div>
                   {typeof rd.cf_fake_probability === 'number' && typeof rd.dima806_fake_probability === 'number' && (
-                    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>CF ViT-Small: <strong className="text-slate-700 dark:text-slate-300">{formatPercent(rd.cf_fake_probability)}</strong></span>
-                      <span>dima806 ViT-Base: <strong className="text-slate-700 dark:text-slate-300">{formatPercent(rd.dima806_fake_probability)}</strong></span>
+                    <div className="mt-1 space-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                        <span>
+                          CF: <strong className="text-slate-700 dark:text-slate-300">{formatPercent(rd.cf_fake_probability)}</strong>
+                          {typeof rd.cf_calibrated_probability === 'number' && ` (cal ${formatPercent(rd.cf_calibrated_probability)})`}
+                        </span>
+                        <span>
+                          dima806: <strong className="text-slate-700 dark:text-slate-300">{formatPercent(rd.dima806_fake_probability)}</strong>
+                          {typeof rd.dima806_calibrated_probability === 'number' && ` (cal ${formatPercent(rd.dima806_calibrated_probability)})`}
+                        </span>
+                      </div>
+                      {Boolean(rd.high_disagreement) && typeof rd.disagreement_gap === 'number' && (
+                        <div className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
+                          High model disagreement ({formatPercent(rd.disagreement_gap)} gap) — interpret cautiously.
+                        </div>
+                      )}
                     </div>
                   )}
                   {scoreToShow !== null && (

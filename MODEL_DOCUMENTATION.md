@@ -53,17 +53,21 @@ All technical metadata below matches the verified Hugging Face model cards and a
 
 ---
 
-## 3. Validated Production AI-Generated Ensemble (`v2.0-ensemble`)
+## 3. Validated Production AI-Generated Ensemble (`v3.0-platt-cal`)
 
-After systematic validation-to-test threshold sweeps and cross-dataset checks across three independent benchmarks (`evaluation/metrics/threshold_sweep_v2.json`), TRUEPIXEL upgraded the AI-generated detector from `CommunityForensics ViT-Small` alone (`67.0%` acc @ `0.50`) to a **complementary equal-weight 50/50 ensemble**:
+After a 3-model head-to-head benchmark (`evaluation/metrics/smogy_3model_benchmark.json`, `n=340` SHA-256-deduplicated images across 4 splits including **`Smogy/SMOGY-Ai-images-detector`**), TRUEPIXEL upgraded the AI-generated detector to a **Platt-calibrated 50/50 ensemble**:
 
-- **Primary:** `buildborderless/CommunityForensics-DeepfakeDet-ViT` (`21,811,969` params, `384×384`, MIT) — ultra-conservative (`0.0%` FPR alone).
-- **Secondary:** `dima806/ai_vs_real_image_detection` (`85,800,194` params, `224×224`, Apache-2.0) — ultra-sensitive (`100%` recall alone).
-- **Combined Threshold:** `0.45` (inconclusive band `±0.07` → `[0.38, 0.52]`).
-- **Measured Cross-Dataset Results:**
-  - `Hemg/AI-Generated-vs-Real` held-out (`n=100` @ val-picked `0.40`): **`94.0%` acc, `0.9400` F1, `6.0%` FPR, `0.9860` ROC-AUC** (`[[47,3],[3,47]]`).
-  - `CIFAKE` test (`n=60`, 32×32 upscaled): **`0.9989` ROC-AUC** (`98.3%` acc @ `0.40`; `96.7%` acc / `0.0%` FPR @ `0.50`).
-  - `20K Real & Deepfake Faces` (`n=40`): **`0.9650` ROC-AUC** (`87.5%` acc / `0.0%` FPR @ `0.50`).
+- **Primary:** `buildborderless/CommunityForensics-DeepfakeDet-ViT` (`21,811,969` params, `384×384`, MIT) — ultra-conservative (`0.0%` FPR on `20K Faces`, `0.01%` on `krishnabrid.jpeg`).
+- **Secondary:** `dima806/ai_vs_real_image_detection` (`85,800,194` params, `224×224`, Apache-2.0) — ultra-sensitive (`100%` recall on AI-vs-Real, prone to false positives on wide-angle smartphone skies & faces).
+- **Candidate Evaluated & Rejected:** `Smogy/SMOGY-Ai-images-detector` (`86.75M` F32 params / `86.80M` total, `SwinForImageClassification`, `224×224`, `id2label={0:'artificial', 1:'human'}`, **`CC-BY-NC-4.0`** non-commercial). Rejected because raw `@0.50` gave `50.0%` acc / **`100.0%` FPR on CIFAKE**, `66.7%` acc / `0.7533` AUC on `20K Faces`, and missed `checking.png` (`1.36%` raw / `4.61%` cal).
+- **Platt Logistic Calibration (`backend/app/ml/calibration.json`):** Fit strictly on disjoint validation logits (`Hemg/AI-Generated-vs-Real`, `n=100`):
+  - `CF`: `coef=0.350183`, `intercept=+0.770951` (reduces ECE `0.3011 → 0.0634`)
+  - `dima806`: `coef=1.246490`, `intercept=-2.498721` (corrects overconfident positive bias)
+- **Active Threshold & Disagreement Rule:** `0.50` (inconclusive band `±0.08` → `[0.42, 0.58]`). When `|CF_raw - dima806_raw| ≥ 0.50`, `high_disagreement=true` surfaces an explicit caution banner in the UI and report.
+- **Measured Performance (`CAL @ 0.50`, untouched splits):**
+  - `Hemg/AI-Generated-vs-Real` held-out (`n=120`): **`98.3%` acc, `0.983` F1, `0.9972` AUC, `0.0%` FPR**, CM `[[60,0],[2,58]]` *(disclosure: `dima806` likely has training overlap with CIFAKE/Hemg)*.
+  - `CIFAKE` test (`n=60`, 32×32): **`98.3%` acc, `0.983` F1, `1.0000` AUC, `0.0%` FPR**, CM `[[30,0],[1,29]]`.
+  - `20K Real & Deepfake Faces` (`n=60`, stricter OOD check): **`90.0%` acc, `0.897` F1, `0.9533` AUC, `6.7%` FPR**, CM `[[28,2],[4,26]]` (beats `dima806` `55.0%` / `86.7%` FPR and `SMOGY` `66.7%` / `23.3%` FPR).
 
 ## 4. Regional & Person-Region Analysis (v2)
 

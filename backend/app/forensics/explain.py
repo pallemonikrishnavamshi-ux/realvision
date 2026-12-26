@@ -39,11 +39,29 @@ def build_image_explanation(
         fake_prob = float(rd.get("fake_probability", 0.0))
         cf_p = rd.get("cf_fake_probability")
         dm_p = rd.get("dima806_fake_probability")
+        cf_cal = rd.get("cf_calibrated_probability")
+        dm_cal = rd.get("dima806_calibrated_probability")
+        dis_gap = rd.get("disagreement_gap")
+        high_dis = bool(rd.get("high_disagreement"))
         summary_score = fake_prob
 
         breakdown = ""
         if cf_p is not None and dm_p is not None:
-            breakdown = f" (CF ViT-Small: {cf_p * 100:.1f}%, dima806 ViT-Base: {dm_p * 100:.1f}%)"
+            cal_tag = (
+                f", calibrated CF {cf_cal * 100:.1f}% / dima806 {dm_cal * 100:.1f}%"
+                if (cf_cal is not None and dm_cal is not None)
+                else ""
+            )
+            breakdown = f" (raw CF {cf_p * 100:.1f}% / dima806 {dm_p * 100:.1f}%{cal_tag})"
+
+        if high_dis and dis_gap is not None:
+            limitations.append(
+                f"High model disagreement ({dis_gap * 100:.1f} percentage points between raw CF ViT-Small and dima806 ViT-Base). "
+                "Interpret with caution — screenshots, wide-angle smartphone sharpening, and stylized composites commonly trigger disagreement."
+            )
+            supporting_evidence.append(
+                f"Substantial inter-model disagreement observed (raw CF {cf_p * 100:.1f}% vs. raw dima806 {dm_p * 100:.1f}%, gap {dis_gap * 100:.1f} pp)."
+            )
 
         if pred == "potential_ai_generated":
             global_flagged = True
@@ -84,7 +102,10 @@ def build_image_explanation(
         spread = float(regional_stats.get("score_spread", 0.0))
         r_thr = float(regional_stats.get("threshold", 0.45))
 
-        if n_flag > 0 and peak_score is not None:
+        # Require stronger multi-region evidence (or high single-region peak >= 0.62)
+        # to reduce false positives on authentic text/UI/sky crops.
+        strong_regional = (n_flag >= 2) or (peak_score is not None and peak_score >= 0.62)
+        if strong_regional and peak_score is not None:
             regional_flagged = True
             flags.append("potential_localized_manipulation")
             findings.append(
@@ -99,8 +120,8 @@ def build_image_explanation(
                 summary_score = peak_score
         else:
             supporting_evidence.append(
-                f"Regional scan across {n_tiles} overlapping tiles ({n_persons} person box(es)) found no region above {r_thr:.2f} "
-                f"(peak: {peak_score * 100:.1f}%)." if peak_score is not None else f"Regional scan analyzed {n_tiles} tiles."
+                f"Regional scan across {n_tiles} overlapping tiles ({n_persons} person box(es)) found insufficient localized evidence "
+                f"({n_flag} tile(s) ≥ {r_thr:.2f}, peak: {peak_score * 100:.1f}%)." if peak_score is not None else f"Regional scan analyzed {n_tiles} tiles."
             )
 
         for p in regional_stats.get("persons") or []:

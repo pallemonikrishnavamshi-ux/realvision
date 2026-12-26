@@ -94,5 +94,31 @@ Result: **6 passed in 12.30s**.
 | | CPU Elapsed / Peak Python Alloc | ~60s | `179.2s` / **`572.7 MB`** |
 
 ### C. v2 Regression Checks
-- `pytest backend/tests -v`: **7 passed in 22.28s** (incl. multi-scale crops, tiles & scene boundary tests).
-- Frontend production build (`tsc -b && vite build`): **PASS** (`dist/assets/index-DH7lT774.js`, `73.15 kB` gzip).
+- `pytest backend/tests -v`: **7 passed in 17.00s** (incl. multi-scale crops, tiles & scene boundary tests).
+- Frontend production build (`tsc -b && vite build`): **PASS** (`dist/assets/index-Do3Kl40R.js`, `73.33 kB` gzip).
+
+---
+
+## 7. v3 Model Selection (`SMOGY` Comparison), Platt Calibration & Disagreement Audit
+
+Artifacts: [smogy_3model_benchmark.json](evaluation/metrics/smogy_3model_benchmark.json) (`n=340` SHA-256-deduplicated images) and [regression_v3_cases.json](evaluation/metrics/regression_v3_cases.json).
+
+| Model / Ensemble | Split (`n`) | Acc. | F1 | ROC-AUC | Brier | FPR | CM `[[TN,FP],[FN,TP]]` |
+|---|---|---:|---:|---:|---:|---:|---|
+| `CF ViT-Small` (RAW @ `0.50`) | `Hemg` held-out (`120`) | 60.8% | 0.434 | 0.7050 | 0.3163 | 8.3% | `[[55,5],[42,18]]` |
+| `dima806 ViT-Base` (RAW @ `0.50`)* | `Hemg` held-out (`120`) | 100.0% | 1.000 | 1.0000 | 0.0011 | 0.0% | `[[60,0],[0,60]]` |
+| `SMOGY Swin-Base` (RAW @ `0.50`) | `Hemg` held-out (`120`) | 50.0% | 0.663 | 0.7299 | 0.4909 | 98.3% | `[[1,59],[1,59]]` |
+| `SMOGY Swin-Base` (CAL @ `0.50`) | `Hemg` held-out (`120`) | 65.8% | 0.656 | 0.7347 | 0.2103 | 33.3% | `[[40,20],[21,39]]` |
+| **Platt `CF+dima806` (CAL @ `0.50`)** | **`Hemg` held-out (`120`)*** | **98.3%** | **0.983** | **0.9972** | **0.0609** | **0.0%** | **`[[60,0],[2,58]]`** |
+| **Platt `CF+dima806` (CAL @ `0.50`)** | **`CIFAKE` test (`60`)*** | **98.3%** | **0.983** | **1.0000** | **0.0648** | **0.0%** | **`[[30,0],[1,29]]`** |
+| `CF ViT-Small` (RAW @ `0.50`) | `20K Faces` (`60`) | 88.3% | 0.868 | 0.8889 | 0.1167 | 0.0% | `[[30,0],[7,23]]` |
+| `dima806 ViT-Base` (RAW @ `0.50`) | `20K Faces` (`60`) | 55.0% | 0.682 | 0.6578 | 0.2970 | 86.7% | `[[4,26],[1,29]]` |
+| `SMOGY Swin-Base` (RAW @ `0.50`) | `20K Faces` (`60`) | 66.7% | 0.630 | 0.7533 | 0.3085 | 23.3% | `[[23,7],[13,17]]` |
+| **Platt `CF+dima806` (CAL @ `0.50`)** | **`20K Faces` (`60`)** | **90.0%** | **0.897** | **0.9533** | **0.1237** | **6.7%** | **`[[28,2],[4,26]]`** |
+
+\* *Disclosure: `dima806/ai_vs_real_image_detection` likely overlaps with CIFAKE/Hemg training data; `20K Faces` (`n=60`) is the cleaner OOD check.*
+
+### Diagnostic Original File Re-Test (v3 Platt-Calibrated, Exact SHA-256)
+- **`krishnabrid.jpeg`** (`4246a6fdceae…`, authentic motorcycle selfie): `44.71% Inconclusive` → **`30.36%` `No Strong Anomaly Detected Within Analyzed Scope`** (regional peak `33.31%`, `0` flagged, high disagreement caution `89.4 pp`).
+- **`checking.png`** (`46e67a70e6a6…`, AI X/Twitter screenshot): global `42.18%` (`inconclusive`, high disagreement caution `93.9 pp`, `SMOGY` missed it at `1.36%` raw), regional **`6/6` flagged (peak `r1c2` `68.47%`)** → **`Potential Localized Manipulation / Regional Anomaly`**.
+- **`test_2.jpeg`**: previously verified in v2 (`Potential Localized Manipulation / Regional Anomaly`); file no longer present in local storage during v3 run.

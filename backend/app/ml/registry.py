@@ -1,6 +1,8 @@
 """Thread-safe ML model registry: validated 50/50 ViT ensemble, regional/person analysis & EfficientNet-B4."""
 
+import json
 import logging
+import math
 import threading
 import time
 from pathlib import Path
@@ -68,6 +70,22 @@ def _count_parameters(model: torch.nn.Module) -> int:
     return int(sum(p.numel() for p in model.parameters()))
 
 
+def _sigmoid(x: float) -> float:
+    x_clamped = max(-30.0, min(30.0, x))
+    return 1.0 / (1.0 + math.exp(-x_clamped))
+
+
+def _load_calibration() -> Optional[Dict[str, Any]]:
+    cal_path = Path(__file__).resolve().parent / "calibration.json"
+    if not cal_path.exists():
+        return None
+    try:
+        return json.loads(cal_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Failed to load calibration.json: %s", exc)
+        return None
+
+
 class ModelRegistry:
     def __init__(self) -> None:
         self._lock = threading.RLock()
@@ -75,6 +93,7 @@ class ModelRegistry:
         self.device = torch.device(self.settings.model_device)
         self.cache_dir = Path(self.settings.model_weights_path)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self._calibration = _load_calibration()
 
         # Primary AI-generated detector: CommunityForensics ViT-Small
         self._ai_model = None
@@ -255,14 +274,23 @@ class ModelRegistry:
             prob = float(torch.sigmoid(logit_t).item())
         return logit, prob, tensor
 
-    def _score_dima_single(self, image: Image.Image) -> float:
+    def _score_dima_single(self, image: Image.Image) -> Tuple[float, float]:
+        """Returns (logit_diff = fake - real, raw_fake_probability)."""
         rgb = image.convert("RGB")
         inp = self._ai2_processor(images=rgb, return_tensors="pt")
         inp = {k: v.to(self.device) for k, v in inp.items()}
         with torch.no_grad():
             logits = self._ai2_model(**inp).logits[0]
             probs = torch.softmax(logits, dim=0)
-            return float(probs[self._ai2_fake_idx].item())
+            logit_diff = float((logits[self._ai2_fake_idx] - logits[1 - self._ai2_fake_idx]).item())
+            return logit_diff, float(probs[self._ai2_fake_idx].item())
+
+    def _platt_prob(self, key: str, logit_val: float, fallback_raw: float) -> float:
+        cal = self._calibration
+        if not cal or key not in cal:
+            return fallback_raw
+        params = cal[key]
+        return _sigmoid(float(params["coef"]) * logit_val + float(params["intercept"]))
 
     def get_models_info(self) -> List[Dict[str, Any]]:
         items = [
@@ -350,6 +378,7 @@ class ModelRegistry:
         use_secondary = self.load_secondary_ai_model()
         with self._lock:
             cf_logit, cf_prob_center, tensor = self._score_cf_single(image)
+            cf_logit_eff = cf_logit
             cf_prob = cf_prob_center
             crop_scores: Optional[Dict[str, float]] = None
 
@@ -357,40 +386,56 @@ class ModelRegistry:
                 crops = build_aspect_preserving_crops(image)
                 if len(crops) > 1:
                     crop_scores = {}
+                    crop_logits: Dict[str, float] = {}
                     for lbl, _box, cimg in crops:
                         if lbl in ("center", "middle"):
                             crop_scores[lbl] = round(cf_prob_center, 4)
+                            crop_logits[lbl] = cf_logit
                         else:
-                            _, cp, _ = self._score_cf_single(cimg)
+                            cl, cp, _ = self._score_cf_single(cimg)
                             crop_scores[lbl] = round(cp, 4)
-                    # Use mean of top-2 overlapping crops instead of raw max to reduce single-crop noise
-                    top2 = sorted(crop_scores.values(), reverse=True)[:2]
-                    cf_prob = float(sum(top2) / len(top2))
+                            crop_logits[lbl] = cl
+                    # Mean of top-2 overlapping crops reduces center-crop blindness and single-crop noise
+                    top2_items = sorted(crop_logits.items(), key=lambda kv: kv[1], reverse=True)[:2]
+                    cf_logit_eff = float(sum(v for _, v in top2_items) / len(top2_items))
+                    cf_prob = _sigmoid(cf_logit_eff)
 
+            cf_cal_prob = self._platt_prob("cf", cf_logit_eff, cf_prob)
+
+            dima_logit: Optional[float] = None
             dima_prob: Optional[float] = None
+            dima_cal_prob: Optional[float] = None
             if use_secondary:
                 try:
-                    dima_prob = self._score_dima_single(image)
+                    dima_logit, dima_prob = self._score_dima_single(image)
+                    dima_cal_prob = self._platt_prob("dima806", dima_logit, dima_prob)
                 except Exception as exc:
                     logger.warning("Secondary AI model inference error: %s", exc)
                     dima_prob = None
 
-            if dima_prob is not None:
-                fake_prob = 0.5 * cf_prob + 0.5 * dima_prob
-                thr = self.settings.ai_gen_threshold
-                model_display = "ViT 50/50 Ensemble (CF + dima806)"
-                model_ver = "v2.0-ensemble"
+            disagreement_gap: Optional[float] = None
+            high_disagreement = False
+            if dima_prob is not None and dima_cal_prob is not None:
+                use_cal = self._calibration is not None
+                fake_prob = (0.5 * cf_cal_prob + 0.5 * dima_cal_prob) if use_cal else (0.5 * cf_prob + 0.5 * dima_prob)
+                disagreement_gap = round(abs(cf_prob - dima_prob), 4)
+                dis_thr = float((self._calibration or {}).get("disagreement_threshold", 0.50))
+                high_disagreement = disagreement_gap >= dis_thr
+                thr = float((self._calibration or {}).get("threshold", 0.50)) if use_cal else self.settings.ai_gen_threshold
+                margin = float((self._calibration or {}).get("inconclusive_margin", 0.08)) if use_cal else self.settings.inconclusive_margin
+                model_display = "Calibrated ViT Ensemble (CF + dima806)" if use_cal else "ViT 50/50 Ensemble (CF + dima806)"
+                model_ver = "v3.0-platt-cal" if use_cal else "v2.0-ensemble"
                 total_params = (self._ai_meta["parameter_count"] or 0) + (self._ai2_meta["parameter_count"] or 0)
             else:
-                fake_prob = cf_prob
-                thr = self.settings.ai_gen_cf_only_threshold
+                fake_prob = cf_cal_prob if self._calibration else cf_prob
+                thr = 0.50 if self._calibration else self.settings.ai_gen_cf_only_threshold
+                margin = self.settings.inconclusive_margin
                 model_display = self._ai_meta["display_name"]
                 model_ver = self._ai_meta["version"]
                 total_params = self._ai_meta["parameter_count"]
 
             real_prob = 1.0 - fake_prob
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            margin = self.settings.inconclusive_margin
 
             if abs(fake_prob - thr) <= margin:
                 prediction = "inconclusive"
@@ -427,6 +472,8 @@ class ModelRegistry:
                 "model_id": self._ai_meta["id"],
                 "secondary_model_id": self._ai2_meta["id"] if dima_prob is not None else None,
                 "ensemble_used": dima_prob is not None,
+                "calibrated": self._calibration is not None,
+                "calibration_method": "platt_logistic_scaling" if self._calibration else None,
                 "ensemble_weights": {"community_forensics": 0.5, "dima806": 0.5} if dima_prob is not None else {"community_forensics": 1.0},
                 "architecture": "ViT-Small (384px) + ViT-Base (224px)" if dima_prob is not None else self._ai_meta["architecture"],
                 "parameter_count": total_params,
@@ -435,7 +482,11 @@ class ModelRegistry:
                 "real_probability": round(real_prob, 5),
                 "cf_fake_probability": round(cf_prob_center, 5),
                 "cf_effective_probability": round(cf_prob, 5),
+                "cf_calibrated_probability": round(cf_cal_prob, 5),
                 "dima806_fake_probability": round(dima_prob, 5) if dima_prob is not None else None,
+                "dima806_calibrated_probability": round(dima_cal_prob, 5) if dima_cal_prob is not None else None,
+                "disagreement_gap": disagreement_gap,
+                "high_disagreement": high_disagreement,
                 "aspect_crop_scores": crop_scores,
                 "heatmap_method": heatmap_method,
             },
@@ -448,7 +499,7 @@ class ModelRegistry:
     ) -> Tuple[Optional[bytes], Dict[str, Any]]:
         """
         Runs multi-scale overlapping tile scoring + optional SSDLite person/upper-body
-        crop scoring using the validated AI-generated detector ensemble.
+        crop scoring using the Platt-calibrated AI-generated detector ensemble.
         Clearly separates regional detector scores from Grad-CAM attribution.
         """
         if not self.settings.enable_regional_analysis or not self.load_ai_gen_model():
@@ -456,18 +507,25 @@ class ModelRegistry:
 
         t0 = time.perf_counter()
         use_secondary = self.load_secondary_ai_model()
+        use_cal = self._calibration is not None
         regions: List[Dict[str, Any]] = []
         persons_report: List[Dict[str, Any]] = []
 
         def _score_crop(crop_img: Image.Image) -> Tuple[float, float, Optional[float]]:
-            _, p_cf, _ = self._score_cf_single(crop_img)
+            l_cf, p_cf, _ = self._score_cf_single(crop_img)
+            c_cf = self._platt_prob("cf", l_cf, p_cf)
             p_dm = None
+            c_dm = None
             if use_secondary:
                 try:
-                    p_dm = self._score_dima_single(crop_img)
+                    l_dm, p_dm = self._score_dima_single(crop_img)
+                    c_dm = self._platt_prob("dima806", l_dm, p_dm)
                 except Exception:
                     p_dm = None
-            ens = (0.5 * p_cf + 0.5 * p_dm) if p_dm is not None else p_cf
+            if c_dm is not None:
+                ens = (0.5 * c_cf + 0.5 * c_dm) if use_cal else (0.5 * p_cf + 0.5 * p_dm)
+            else:
+                ens = c_cf if use_cal else p_cf
             return ens, p_cf, p_dm
 
         with self._lock:

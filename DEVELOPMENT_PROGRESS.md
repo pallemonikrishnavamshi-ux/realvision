@@ -41,3 +41,10 @@
 - Implemented `backend/app/ml/regional.py` (overlapping tiles + `SSDLite MobileNetV3` person/upper-body locator + regional score map PNG), upgraded `face_detector.py` (frontal + profile cascades + NMS), added aspect-preserving 3-crop video scoring + HSV scene-change detection (`detect_scene_boundaries`), upgraded `explain.py` & `pdf_generator.py` (`repeatRows=1`, wrapped cells, regional table, coverage stats), and added minimal UI tabs (`Regional Map`, ensemble breakdown, video coverage stats).
 - Re-tested both real cases with zero hardcoding: `test_2.jpeg` → `Potential Localized Manipulation / Regional Anomaly`; `OpenART_Shortfilm_1.mov` → `26.0s` flagged + `21.5s` inconclusive (`3.0s` no-anomaly, down from `36.5s`).
 - `pytest` **7/7 PASS**, frontend build **PASS** (`73.15 kB` gzip JS).
+
+## Phase 8 — v3 SMOGY Benchmark, Platt Calibration & Disagreement Handling (COMPLETED)
+- Benchmarked `CF ViT-Small`, `dima806 ViT-Base`, and `Smogy/SMOGY-Ai-images-detector` (`CC-BY-NC-4.0`, `86.80M` params) on `n=340` SHA-256-deduplicated images + exact original files (`krishnabrid.jpeg`, `checking.png`).
+- Rejected `SMOGY` as replacement (`100%` FPR raw on `CIFAKE`, `66.7%` acc on `20K Faces`, missed `checking.png` at `1.36%`).
+- Added validation-fit **Platt logistic calibration** (`backend/app/ml/calibration.json`) + explicit **high model disagreement warning** (`gap ≥ 50 pp`) + stricter multi-region flagging (`≥2` tiles or peak `≥0.62`).
+- Re-verified: `krishnabrid.jpeg` → `30.36%` **`No Strong Anomaly Detected`** (`0` flagged regions); `checking.png` → `42.18%` global inconclusive + **`6/6` regional flagged** (`Potential Localized Manipulation`); `20K Faces` → **`90.0%` acc / `6.7%` FPR**.
+- `pytest` **7/7 PASS**, frontend build **PASS** (`73.33 kB` gzip JS).

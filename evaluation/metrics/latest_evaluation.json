@@ -1,6 +1,6 @@
 {
   "evaluated": true,
-  "generated_at": "2026-12-26T10:30:50.031072+00:00",
+  "generated_at": "2026-12-26T16:54:42.388878+00:00",
   "dataset": {
     "name": "Hemg/AI-Generated-vs-Real-Images-Datasets",
     "source": "https://huggingface.co/datasets/Hemg/AI-Generated-vs-Real-Images-Datasets",
@@ -11,32 +11,32 @@
       "real": 30,
       "ai_fake": 30
     },
-    "notes": "Small balanced CPU evaluation subset sampled via Hugging Face datasets-server API. Reflects out-of-sample performance on this subset; larger multi-generator benchmarks are recommended before high-stakes deployment."
+    "notes": "Includes SMOGY Swin-Base comparison and Platt-calibrated CF+dima806 ensemble (fit strictly on disjoint val n=100, evaluated on held-out n=120, CIFAKE n=60, and 20K Faces n=60). Disclosure: dima806 has likely training-data overlap with CIFAKE/Hemg; cross-dataset 20K Faces (n=60) provides a stricter OOD check (Platt ensemble 90.0% acc / 6.7% FPR)."
   },
   "models": [
     {
-      "model_id": "truepixel/vit-50-50-ensemble",
-      "display_name": "ViT 50/50 Ensemble (CF + dima806)",
+      "model_id": "truepixel/vit-platt-ensemble-v3",
+      "display_name": "Calibrated ViT Ensemble (CF + dima806)",
       "task": "ai_generated",
-      "architecture": "Equal-weight ensemble: ViT-Small (384px) + ViT-Base (224px)",
+      "architecture": "Platt-calibrated 50/50 ViT-Small (384px) + ViT-Base (224px)",
       "parameter_count": 107612163,
       "model_size_mb": 410.55,
       "selected": true,
-      "dataset_name": "Hemg/AI-Generated-vs-Real-Images-Datasets (held-out)",
-      "sample_count": 100,
+      "dataset_name": "Hemg/AI-Generated-vs-Real (held-out, n=120)",
+      "sample_count": 120,
       "class_distribution": {
-        "real": 50,
-        "ai_fake": 50
+        "real": 60,
+        "ai_fake": 60
       },
       "device": "cpu",
-      "threshold": 0.4,
-      "accuracy": 0.94,
-      "precision": 0.94,
-      "recall": 0.94,
-      "f1_score": 0.94,
-      "roc_auc": 0.986,
-      "false_positive_rate": 0.06,
-      "false_negative_rate": 0.06,
+      "threshold": 0.5,
+      "accuracy": 0.9833,
+      "precision": 1.0,
+      "recall": 0.9667,
+      "f1_score": 0.9831,
+      "roc_auc": 0.9972,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 0.0333,
       "confusion_matrix": {
         "labels": [
           "Real (0)",
@@ -44,17 +44,59 @@
         ],
         "matrix": [
           [
-            47,
-            3
+            60,
+            0
           ],
           [
-            3,
-            47
+            2,
+            58
           ]
         ]
       },
-      "avg_latency_ms": 1254.05,
-      "median_latency_ms": 1254.05
+      "avg_latency_ms": 400.6,
+      "median_latency_ms": 400.6
+    },
+    {
+      "model_id": "Smogy/SMOGY-Ai-images-detector",
+      "display_name": "SMOGY Swin-Base (Benchmark)",
+      "task": "ai_generated",
+      "architecture": "SwinForImageClassification (swin-base-224, CC-BY-NC-4.0)",
+      "parameter_count": 86745274,
+      "model_size_mb": 331.4,
+      "selected": false,
+      "dataset_name": "Hemg/AI-Generated-vs-Real (held-out, n=120)",
+      "sample_count": 120,
+      "class_distribution": {
+        "real": 60,
+        "ai_fake": 60
+      },
+      "device": "cpu",
+      "threshold": 0.5,
+      "accuracy": 0.5,
+      "precision": 0.5,
+      "recall": 0.9833,
+      "f1_score": 0.6629,
+      "roc_auc": 0.7299,
+      "false_positive_rate": 0.9833,
+      "false_negative_rate": 0.0167,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            1,
+            59
+          ],
+          [
+            1,
+            59
+          ]
+        ]
+      },
+      "avg_latency_ms": 326.8,
+      "median_latency_ms": 326.8
     },
     {
       "model_id": "buildborderless/CommunityForensics-DeepfakeDet-ViT",

@@ -1,0 +1,880 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  AlertCircle,
+  Check,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Info,
+  Loader2,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import { api, resolveApiUrl } from '../services/api';
+import { AnalysisDetail, ForensicEvidence, VideoSegment } from '../types';
+import {
+  formatBytes,
+  formatParams,
+  formatPercent,
+  formatRelativeDate,
+  formatTimestamp,
+  verdictMeta,
+} from '../utils/format';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+
+interface AnalysisPageProps {
+  onTitleChange: (title: string) => void;
+  onHeaderActions: (node: React.ReactNode) => void;
+  onHistoryRefresh: () => Promise<void>;
+  onDeleteSession: (id: string) => Promise<void>;
+  onRenameSession: (id: string, title: string) => Promise<void>;
+}
+
+const TIMELINE_COLORS: Record<string, string> = {
+  no_anomaly: '#10B981',
+  facial_manipulation: '#EF4444',
+  ai_generated: '#8B5CF6',
+  inconclusive: '#F59E0B',
+  not_analyzed: '#94A3B8',
+};
+
+const TIMELINE_LABELS: Record<string, string> = {
+  no_anomaly: 'No anomaly detected (sampled)',
+  facial_manipulation: 'Potential facial manipulation',
+  ai_generated: 'Potential AI-generated',
+  inconclusive: 'Inconclusive',
+  not_analyzed: 'Not analyzed',
+};
+
+export function AnalysisPage({
+  onTitleChange,
+  onHeaderActions,
+  onHistoryRefresh,
+  onDeleteSession,
+  onRenameSession,
+}: AnalysisPageProps) {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+
+  const [data, setData] = useState<AnalysisDetail | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  // Rename state
+  const [renaming, setRenaming] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
+
+  // Delete confirm
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  // Image forensic visual controls
+  const [visualTab, setVisualTab] = useState<'overlay' | 'compare' | 'ela' | 'fft' | 'noise'>('overlay');
+  const [heatmapSource, setHeatmapSource] = useState<'ai' | 'face'>('ai');
+  const [overlayOpacity, setOverlayOpacity] = useState(0.5);
+
+  // Video player seeking
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [activeSegId, setActiveSegId] = useState<string | null>(null);
+  const [showSegHeatmap, setShowSegHeatmap] = useState(false);
+
+  const load = async (targetId: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const detail = await api.getAnalysis(targetId);
+      setData(detail);
+      setTitleDraft(detail.title);
+      onTitleChange(detail.title);
+      // Pick available heatmap source cleanly
+      const hasAiHm = detail.evidence_items.some((e) => e.evidence_type === 'ai_heatmap');
+      const hasFaceHm = detail.evidence_items.some((e) => e.evidence_type === 'face_gradcam');
+      setHeatmapSource(hasAiHm ? 'ai' : hasFaceHm ? 'face' : 'ai');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load analysis session.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (id) load(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  // Poll if viewing an in-progress video job
+  useEffect(() => {
+    if (!data || !['pending', 'processing'].includes(data.status)) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const updated = await api.getAnalysis(data.id);
+        setData(updated);
+        if (updated.status === 'completed' || updated.status === 'failed') {
+          window.clearInterval(timer);
+          await onHistoryRefresh();
+        }
+      } catch {
+        // ignore transient poll failure
+      }
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [data, onHistoryRefresh]);
+
+  const handleDownload = async () => {
+    if (!data) return;
+    setDownloading(true);
+    try {
+      await api.downloadReport(data.id, `TRUEPIXEL_Report_${data.id.slice(0, 8)}.pdf`);
+      await onHistoryRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Report download failed.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!data) {
+      onHeaderActions(null);
+      return;
+    }
+    onHeaderActions(
+      <div className="flex items-center gap-2">
+        {data.status === 'completed' && (
+          <button
+            onClick={handleDownload}
+            disabled={downloading}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+            <span className="hidden sm:inline">Export PDF</span>
+          </button>
+        )}
+      </div>
+    );
+    return () => onHeaderActions(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, downloading]);
+
+  const evMap = useMemo(() => {
+    const map: Record<string, ForensicEvidence> = {};
+    for (const item of data?.evidence_items ?? []) {
+      map[item.evidence_type] = item;
+    }
+    return map;
+  }, [data]);
+
+  const seekTo = (seg: VideoSegment) => {
+    setActiveSegId(seg.id);
+    if (videoRef.current) {
+      videoRef.current.currentTime = Math.max(0, seg.representative_timestamp_s ?? seg.start_time_s);
+      videoRef.current.pause();
+    }
+  };
+
+  const commitRename = async () => {
+    if (!data) return;
+    const trimmed = titleDraft.trim();
+    setRenaming(false);
+    if (!trimmed || trimmed === data.title) {
+      setTitleDraft(data.title);
+      return;
+    }
+    await onRenameSession(data.id, trimmed);
+    setData({ ...data, title: trimmed });
+    onTitleChange(trimmed);
+  };
+
+  const confirmDelete = async () => {
+    if (!data) return;
+    setDeleting(true);
+    try {
+      await onDeleteSession(data.id);
+      navigate('/');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-4 px-4 py-8 sm:px-6">
+        <div className="h-24 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#111827]" />
+        <div className="h-96 animate-pulse rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#111827]" />
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-red-50 text-red-600 dark:bg-red-950/40">
+          <AlertCircle className="h-5 w-5" />
+        </div>
+        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Unable to load analysis</h2>
+        <p className="mt-1 text-sm text-slate-500">{error || 'Session not found.'}</p>
+        <button
+          onClick={() => navigate('/')}
+          className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-[#4F46E5] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#4338CA]"
+        >
+          <Plus className="h-3.5 w-3.5" /> New Analysis
+        </button>
+      </div>
+    );
+  }
+
+  const vm = verdictMeta(data.summary_verdict);
+  const originalUrl = resolveApiUrl(data.media_url);
+  const rawHeatmapUrl = resolveApiUrl(
+    heatmapSource === 'face' ? evMap.face_gradcam?.visualization_url : evMap.ai_heatmap?.visualization_url
+  );
+  const hasAiHm = Boolean(evMap.ai_heatmap?.visualization_url);
+  const hasFaceHm = Boolean(evMap.face_gradcam?.visualization_url);
+  const elaEv = evMap.ela;
+  const fftEv = evMap.fft;
+  const noiseEv = evMap.noise_consistency;
+  const exifEv = evMap.exif;
+  const exifMeasurements = (exifEv?.measurements ?? {}) as Record<string, unknown>;
+  const exifFields = (exifMeasurements.fields ?? {}) as Record<string, string>;
+
+  const totalDuration = Number(data.metadata_json?.duration_s ?? 0);
+  const analyzedFrames = Number(data.metadata_json?.analyzed_frames ?? 0);
+  const sampleFps = Number(data.metadata_json?.sample_fps ?? 1);
+  const suspDuration = Number(data.metadata_json?.suspicious_duration_s ?? 0);
+  const suspiciousSegments = data.video_segments.filter((s) =>
+    ['ai_generated', 'facial_manipulation', 'inconclusive'].includes(s.category)
+  );
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6">
+      {/* Header Summary Card */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                {data.media_type === 'video' ? <Film className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
+                {data.media_type.toUpperCase()}
+              </span>
+              {data.status === 'completed' && (
+                <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium ${vm.badgeClass}`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${vm.dotClass}`} />
+                  {vm.label}
+                </span>
+              )}
+              {data.status === 'failed' && (
+                <span className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+                  Failed
+                </span>
+              )}
+            </div>
+
+            {renaming ? (
+              <div className="flex items-center gap-2 pt-0.5">
+                <input
+                  autoFocus
+                  value={titleDraft}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitRename();
+                    if (e.key === 'Escape') setRenaming(false);
+                  }}
+                  className="w-full max-w-sm rounded-md border border-[#4F46E5] bg-white px-2.5 py-1 text-base font-semibold text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100"
+                />
+                <button
+                  onClick={commitRename}
+                  className="rounded-md bg-[#4F46E5] p-1.5 text-white hover:bg-[#4338CA]"
+                  aria-label="Save title"
+                >
+                  <Check className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <h2 className="truncate text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                {data.explanation_json?.headline || data.title}
+              </h2>
+            )}
+
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {data.original_filename} · {formatBytes(data.file_size_bytes)} · {formatRelativeDate(data.created_at)}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              onClick={() => {
+                setTitleDraft(data.title);
+                setRenaming(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <Pencil className="h-3.5 w-3.5" /> Rename
+            </button>
+            {data.status === 'completed' && (
+              <button
+                onClick={handleDownload}
+                disabled={downloading}
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#4F46E5] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#4338CA] disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" /> PDF Report
+              </button>
+            )}
+            <button
+              onClick={() => setConfirmOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-slate-700 dark:bg-slate-900 dark:text-red-400 dark:hover:bg-red-950/30"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Delete
+            </button>
+          </div>
+        </div>
+
+        {/* Pending / processing progress */}
+        {(data.status === 'pending' || data.status === 'processing') && (
+          <div className="mt-4 space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/50 p-3 dark:border-indigo-900/60 dark:bg-indigo-950/20">
+            <div className="flex items-center justify-between text-xs font-medium text-indigo-800 dark:text-indigo-300">
+              <span className="flex items-center gap-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {data.progress_stage || 'Processing media…'}
+              </span>
+              <span>{data.progress}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-indigo-100 dark:bg-indigo-950">
+              <div className="h-full rounded-full bg-[#4F46E5] transition-all" style={{ width: `${Math.max(4, data.progress)}%` }} />
+            </div>
+          </div>
+        )}
+
+        {data.status === 'failed' && data.error_message && (
+          <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+            {data.error_message}
+          </div>
+        )}
+
+        {/* Model Results Strip */}
+        {data.results.length > 0 && (
+          <div className="mt-5 grid gap-3 sm:grid-cols-2">
+            {data.results.map((r) => {
+              const rd = (r.result_data ?? {}) as Record<string, unknown>;
+              const fakeProb = typeof rd.fake_probability === 'number' ? rd.fake_probability : null;
+              const maxFakeProb = typeof rd.max_fake_probability === 'number' ? rd.max_fake_probability : null;
+              const scoreToShow = fakeProb ?? maxFakeProb;
+              const rm = verdictMeta(r.prediction || r.status);
+              return (
+                <div
+                  key={r.id}
+                  className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3.5 dark:border-slate-800 dark:bg-slate-900/60"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      {r.task === 'ai_generated' ? 'AI-Generated Detector' : 'Facial Deepfake Detector'}
+                    </span>
+                    <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${rm.badgeClass}`}>
+                      {rm.shortLabel}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{r.model_name}</span>
+                    <span className="text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      {scoreToShow !== null ? formatPercent(scoreToShow) : '—'}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span>v{r.model_version}</span>
+                    {r.threshold !== null && <span>Threshold: {r.threshold.toFixed(2)}</span>}
+                    {r.inference_duration_ms !== null && <span>{r.inference_duration_ms.toFixed(0)} ms</span>}
+                    {typeof rd.parameter_count === 'number' && <span>{formatParams(rd.parameter_count)} params</span>}
+                  </div>
+                  {scoreToShow !== null && (
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.min(100, Math.max(1, scoreToShow * 100))}%`,
+                          backgroundColor:
+                            r.prediction === 'potential_facial_manipulation'
+                              ? '#EF4444'
+                              : r.prediction === 'potential_ai_generated'
+                              ? '#8B5CF6'
+                              : r.prediction === 'inconclusive'
+                              ? '#F59E0B'
+                              : '#10B981',
+                        }}
+                      />
+                    </div>
+                  )}
+                  {r.status === 'not_applicable' && (
+                    <p className="mt-1.5 text-[11px] text-slate-500">
+                      No human face detected; face-specific detector was skipped.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* IMAGE FORENSICS WORKSPACE */}
+      {data.media_type === 'image' && data.status === 'completed' && (
+        <>
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Visual Evidence</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Heatmaps show regions influencing model predictions and do not independently prove manipulation.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900">
+                {[
+                  { id: 'overlay', label: 'Overlay' },
+                  { id: 'compare', label: 'Compare' },
+                  { id: 'ela', label: 'ELA' },
+                  { id: 'fft', label: '2D FFT' },
+                  { id: 'noise', label: 'Noise Map' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setVisualTab(tab.id as typeof visualTab)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      visualTab === tab.id
+                        ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Heatmap source & opacity bar */}
+            {(visualTab === 'overlay' || visualTab === 'compare') && (hasAiHm || hasFaceHm) && (
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-[#F8FAFC] px-3 py-2 dark:border-slate-800 dark:bg-slate-900/50">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-medium text-slate-600 dark:text-slate-300">Source:</span>
+                  {hasAiHm && (
+                    <button
+                      onClick={() => setHeatmapSource('ai')}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        heatmapSource === 'ai'
+                          ? 'bg-[#4F46E5] text-white'
+                          : 'bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      ViT Patch Attribution
+                    </button>
+                  )}
+                  {hasFaceHm && (
+                    <button
+                      onClick={() => setHeatmapSource('face')}
+                      className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                        heatmapSource === 'face'
+                          ? 'bg-[#4F46E5] text-white'
+                          : 'bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}
+                    >
+                      Face Grad-CAM
+                    </button>
+                  )}
+                </div>
+
+                {visualTab === 'overlay' && (
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <label htmlFor="opacity-slider" className="text-slate-600 dark:text-slate-300">
+                      Overlay Opacity
+                    </label>
+                    <input
+                      id="opacity-slider"
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={overlayOpacity}
+                      onChange={(e) => setOverlayOpacity(Number(e.target.value))}
+                      className="tp-slider w-28"
+                    />
+                    <span className="w-9 text-right tabular-nums text-slate-500">
+                      {Math.round(overlayOpacity * 100)}%
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Viewer surface */}
+            {visualTab === 'overlay' && (
+              <div className="relative mx-auto flex max-h-[520px] max-w-3xl items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-950/5 dark:border-slate-800 dark:bg-slate-950">
+                <img src={originalUrl} alt="Original" className="max-h-[520px] w-full object-contain" />
+                {rawHeatmapUrl && (
+                  <img
+                    src={rawHeatmapUrl}
+                    alt="Influence Heatmap"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-contain mix-blend-multiply dark:mix-blend-screen"
+                    style={{ opacity: overlayOpacity }}
+                  />
+                )}
+              </div>
+            )}
+
+            {visualTab === 'compare' && (
+              <div className="grid gap-3 md:grid-cols-2">
+                <figure className="space-y-1.5">
+                  <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950/5 dark:border-slate-800 dark:bg-slate-950">
+                    <img src={originalUrl} alt="Original" className="h-[340px] w-full object-contain" />
+                  </div>
+                  <figcaption className="text-center text-xs text-slate-500">Original Image</figcaption>
+                </figure>
+                <figure className="space-y-1.5">
+                  <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-950/5 dark:border-slate-800 dark:bg-slate-950">
+                    {rawHeatmapUrl ? (
+                      <img src={rawHeatmapUrl} alt="Model Heatmap" className="h-[340px] w-full object-contain" />
+                    ) : (
+                      <div className="flex h-[340px] items-center justify-center text-xs text-slate-400">
+                        Heatmap unavailable
+                      </div>
+                    )}
+                  </div>
+                  <figcaption className="text-center text-xs text-slate-500">
+                    {heatmapSource === 'face' ? 'EfficientNet-B4 Grad-CAM (conv_head)' : 'CommunityForensics ViT Attribution'}
+                  </figcaption>
+                </figure>
+              </div>
+            )}
+
+            {visualTab === 'ela' && elaEv && (
+              <div className="space-y-3">
+                <div className="mx-auto max-w-3xl overflow-hidden rounded-lg border border-slate-200 bg-black dark:border-slate-800">
+                  <img
+                    src={resolveApiUrl(elaEv.visualization_url)}
+                    alt="Error Level Analysis"
+                    className="max-h-[460px] w-full object-contain"
+                  />
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">{elaEv.explanation}</p>
+              </div>
+            )}
+
+            {visualTab === 'fft' && fftEv && (
+              <div className="space-y-3">
+                <div className="mx-auto max-w-md overflow-hidden rounded-lg border border-slate-200 bg-black dark:border-slate-800">
+                  <img
+                    src={resolveApiUrl(fftEv.visualization_url)}
+                    alt="2D FFT Spectrum"
+                    className="max-h-[420px] w-full object-contain"
+                  />
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">{fftEv.explanation}</p>
+              </div>
+            )}
+
+            {visualTab === 'noise' && noiseEv && (
+              <div className="space-y-3">
+                <div className="mx-auto max-w-3xl overflow-hidden rounded-lg border border-slate-200 bg-black dark:border-slate-800">
+                  <img
+                    src={resolveApiUrl(noiseEv.visualization_url)}
+                    alt="Noise Residual Consistency Map"
+                    className="max-h-[460px] w-full object-contain"
+                  />
+                </div>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">{noiseEv.explanation}</p>
+              </div>
+            )}
+          </section>
+
+          {/* Forensic Measurements & EXIF */}
+          <section className="grid gap-4 md:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Traditional Forensic Signals</h3>
+              <div className="mt-3 space-y-3 text-xs">
+                {elaEv?.measurements && (
+                  <div className="rounded-lg border border-slate-100 bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                    <div className="font-semibold text-slate-800 dark:text-slate-200">Error Level Analysis (JPEG Q=90)</div>
+                    <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 text-slate-600 dark:text-slate-400">
+                      <span>Mean error: {String(elaEv.measurements.mean_error)}</span>
+                      <span>P95 error: {String(elaEv.measurements.p95_error)}</span>
+                      <span>Block CV: {String(elaEv.measurements.block_cv)}</span>
+                      <span>Outlier blocks: {formatPercent(Number(elaEv.measurements.outlier_block_ratio ?? 0))}</span>
+                    </div>
+                  </div>
+                )}
+                {fftEv?.measurements && (
+                  <div className="rounded-lg border border-slate-100 bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                    <div className="font-semibold text-slate-800 dark:text-slate-200">2D FFT Frequency Spectrum</div>
+                    <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 text-slate-600 dark:text-slate-400">
+                      <span>Low energy: {formatPercent(Number(fftEv.measurements.low_freq_energy_ratio ?? 0))}</span>
+                      <span>Mid energy: {formatPercent(Number(fftEv.measurements.mid_freq_energy_ratio ?? 0))}</span>
+                      <span>High energy: {formatPercent(Number(fftEv.measurements.high_freq_energy_ratio ?? 0))}</span>
+                      <span>Peak z-score: {String(fftEv.measurements.outer_band_peak_zscore)}</span>
+                    </div>
+                  </div>
+                )}
+                {noiseEv?.measurements && (
+                  <div className="rounded-lg border border-slate-100 bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                    <div className="font-semibold text-slate-800 dark:text-slate-200">Laplacian Noise Residual (cue)</div>
+                    <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1 text-slate-600 dark:text-slate-400">
+                      <span>Grid: {String(noiseEv.measurements.grid_blocks)}</span>
+                      <span>Median res.: {String(noiseEv.measurements.median_residual)}</span>
+                      <span>Noise CV: {String(noiseEv.measurements.noise_cv)}</span>
+                      <span>Outlier blocks: {formatPercent(Number(noiseEv.measurements.outlier_block_ratio ?? 0))}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">EXIF Metadata</h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">{exifEv?.explanation}</p>
+              <div className="mt-3 max-h-60 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    <tr>
+                      <td className="bg-slate-50 px-3 py-1.5 font-medium text-slate-600 dark:bg-slate-900 dark:text-slate-400">Format</td>
+                      <td className="px-3 py-1.5 text-slate-800 dark:text-slate-200">{String(exifMeasurements.format ?? '—')}</td>
+                    </tr>
+                    <tr>
+                      <td className="bg-slate-50 px-3 py-1.5 font-medium text-slate-600 dark:bg-slate-900 dark:text-slate-400">Dimensions</td>
+                      <td className="px-3 py-1.5 text-slate-800 dark:text-slate-200">{String(exifMeasurements.dimensions ?? '—')}</td>
+                    </tr>
+                    <tr>
+                      <td className="bg-slate-50 px-3 py-1.5 font-medium text-slate-600 dark:bg-slate-900 dark:text-slate-400">Color Mode</td>
+                      <td className="px-3 py-1.5 text-slate-800 dark:text-slate-200">{String(exifMeasurements.color_mode ?? '—')}</td>
+                    </tr>
+                    <tr>
+                      <td className="bg-slate-50 px-3 py-1.5 font-medium text-slate-600 dark:bg-slate-900 dark:text-slate-400">GPS Privacy</td>
+                      <td className="px-3 py-1.5 text-slate-800 dark:text-slate-200">
+                        {exifMeasurements.gps_metadata_redacted ? 'Present & redacted' : 'None detected'}
+                      </td>
+                    </tr>
+                    {Object.entries(exifFields).map(([k, v]) => (
+                      <tr key={k}>
+                        <td className="bg-slate-50 px-3 py-1.5 font-medium text-slate-600 dark:bg-slate-900 dark:text-slate-400">{k}</td>
+                        <td className="break-all px-3 py-1.5 text-slate-800 dark:text-slate-200">{v}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </>
+      )}
+
+      {/* VIDEO FORENSICS WORKSPACE */}
+      {data.media_type === 'video' && data.status === 'completed' && (
+        <section className="space-y-5">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Video Player &amp; Timeline</h3>
+              <div className="flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <span>Duration: <strong className="text-slate-800 dark:text-slate-200">{totalDuration.toFixed(1)}s</strong></span>
+                <span>Analyzed: <strong className="text-slate-800 dark:text-slate-200">{analyzedFrames} frames</strong></span>
+                <span>Rate: <strong className="text-slate-800 dark:text-slate-200">{sampleFps} fps</strong></span>
+                <span>Est. flagged: <strong className="text-slate-800 dark:text-slate-200">{suspDuration.toFixed(1)}s</strong></span>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-lg border border-slate-200 bg-black dark:border-slate-800">
+              <video ref={videoRef} src={originalUrl} controls className="max-h-[420px] w-full" />
+            </div>
+
+            {/* Colour-coded Timeline */}
+            <div className="mt-4">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                <span>00:00</span>
+                <span>Click any interval to seek video</span>
+                <span>{formatTimestamp(totalDuration)}</span>
+              </div>
+              <div className="flex h-7 w-full overflow-hidden rounded-md border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+                {data.video_segments.map((seg) => {
+                  const widthPct =
+                    totalDuration > 0
+                      ? ((seg.end_time_s - seg.start_time_s) / totalDuration) * 100
+                      : 100 / Math.max(1, data.video_segments.length);
+                  const active = activeSegId === seg.id;
+                  return (
+                    <button
+                      key={seg.id}
+                      onClick={() => seekTo(seg)}
+                      title={`${formatTimestamp(seg.start_time_s)}–${formatTimestamp(seg.end_time_s)} · ${TIMELINE_LABELS[seg.category] || seg.category}`}
+                      className={`h-full transition-opacity hover:opacity-85 ${active ? 'ring-2 ring-inset ring-white' : ''}`}
+                      style={{
+                        width: `${Math.max(1.5, widthPct)}%`,
+                        backgroundColor: TIMELINE_COLORS[seg.category] || '#94A3B8',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+                {Object.entries(TIMELINE_COLORS).map(([k, color]) => (
+                  <span key={k} className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: color }} />
+                    {TIMELINE_LABELS[k]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Clickable intervals table */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Detected Intervals (Approximate)</h3>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+                <input
+                  type="checkbox"
+                  checked={showSegHeatmap}
+                  onChange={(e) => setShowSegHeatmap(e.target.checked)}
+                  className="rounded border-slate-300 text-[#4F46E5] focus:ring-[#4F46E5]"
+                />
+                Show frame heatmaps
+              </label>
+            </div>
+
+            <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3 py-2">Timestamp</th>
+                    <th className="px-3 py-2">Category</th>
+                    <th className="px-3 py-2">Frames</th>
+                    <th className="px-3 py-2">Avg AI Score</th>
+                    <th className="px-3 py-2">Avg Face Score</th>
+                    <th className="px-3 py-2">Peak Score</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {data.video_segments.map((seg) => {
+                    const sm = verdictMeta(seg.category);
+                    return (
+                      <tr
+                        key={seg.id}
+                        className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                          activeSegId === seg.id ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''
+                        }`}
+                        onClick={() => seekTo(seg)}
+                      >
+                        <td className="px-3 py-2 font-mono font-medium text-[#4F46E5] dark:text-indigo-400">
+                          {formatTimestamp(seg.start_time_s)} – {formatTimestamp(seg.end_time_s)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${sm.badgeClass}`}>
+                            {sm.shortLabel}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{seg.frame_count}</td>
+                        <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">{formatPercent(seg.avg_ai_score)}</td>
+                        <td className="px-3 py-2 tabular-nums text-slate-600 dark:text-slate-300">{formatPercent(seg.avg_deepfake_score)}</td>
+                        <td className="px-3 py-2 font-medium tabular-nums text-slate-900 dark:text-slate-100">{formatPercent(seg.max_score)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {suspiciousSegments.length > 0 && (
+              <div className="mt-4">
+                <h4 className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">Representative Flagged Frames</h4>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {suspiciousSegments.map((seg) => {
+                    const imgUrl = showSegHeatmap && seg.representative_heatmap_url
+                      ? resolveApiUrl(seg.representative_heatmap_url)
+                      : resolveApiUrl(seg.representative_frame_url);
+                    const sm = verdictMeta(seg.category);
+                    return (
+                      <button
+                        key={seg.id}
+                        onClick={() => seekTo(seg)}
+                        className="overflow-hidden rounded-lg border border-slate-200 bg-[#F8FAFC] text-left transition-colors hover:border-[#4F46E5] dark:border-slate-800 dark:bg-slate-900/60"
+                      >
+                        <div className="aspect-video w-full bg-slate-900">
+                          {imgUrl && <img src={imgUrl} alt={`Frame at ${seg.representative_timestamp_s}s`} className="h-full w-full object-cover" />}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 p-2.5">
+                          <span className="font-mono text-xs font-medium text-[#4F46E5] dark:text-indigo-400">
+                            t={formatTimestamp(seg.representative_timestamp_s ?? seg.start_time_s)}
+                          </span>
+                          <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${sm.badgeClass}`}>
+                            {sm.shortLabel} · {formatPercent(seg.max_score, 0)}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Grounded Evidence Explanation */}
+      {data.status === 'completed' && data.explanation_json && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+          <div className="mb-3 flex items-center gap-2">
+            <Info className="h-4 w-4 text-[#4F46E5]" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Evidence-Based Explanation</h3>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">What Was Detected</h4>
+              <ul className="space-y-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                {(data.explanation_json.what ?? []).map((line, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-[#4F46E5]" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="space-y-2">
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">Supporting Evidence</h4>
+              <ul className="space-y-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                {(data.explanation_json.why ?? []).map((line, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-slate-400" />
+                    <span>{line}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          <div className="mt-4 rounded-lg border border-amber-200/80 bg-amber-50/50 p-3 dark:border-amber-900/50 dark:bg-amber-950/20">
+            <h4 className="text-[11px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              Limitations &amp; Uncertainty
+            </h4>
+            <ul className="mt-1.5 space-y-1 text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90">
+              {(data.explanation_json.limitations ?? []).map((lim, i) => (
+                <li key={i}>• {lim}</li>
+              ))}
+            </ul>
+            {data.explanation_json.confidence_note && (
+              <p className="mt-2 text-[11px] text-amber-800/80 dark:text-amber-300/80">
+                {data.explanation_json.confidence_note}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Delete analysis session?"
+        description={`This will permanently remove "${data.title}" and all saved visualizations.`}
+        confirmLabel="Delete permanently"
+        onConfirm={confirmDelete}
+        onCancel={() => setConfirmOpen(false)}
+        busy={deleting}
+      />
+    </div>
+  );
+}

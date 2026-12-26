@@ -1,0 +1,132 @@
+{
+  "generated_at": "2026-12-26T09:08:37.036978+00:00",
+  "model_id": "buildborderless/CommunityForensics-DeepfakeDet-ViT",
+  "parameter_count": 21811969,
+  "validation_set": {
+    "dataset": "Hemg/AI-Generated-vs-Real-Images-Datasets",
+    "offsets": [
+      500,
+      140000
+    ],
+    "n": 60
+  },
+  "optimal_threshold_youden": 0.01,
+  "held_out_test": {
+    "dataset": "Hemg/AI-Generated-vs-Real-Images-Datasets",
+    "offsets": [
+      1200,
+      145000
+    ],
+    "n": 80,
+    "avg_latency_ms": 637.0,
+    "default_0_50": {
+      "threshold": 0.5,
+      "accuracy": 0.5625,
+      "precision": 0.8571,
+      "recall": 0.15,
+      "f1_score": 0.2553,
+      "roc_auc": 0.9325,
+      "false_positive_rate": 0.025,
+      "false_negative_rate": 0.85,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            39,
+            1
+          ],
+          [
+            34,
+            6
+          ]
+        ]
+      }
+    },
+    "calibrated": {
+      "threshold": 0.01,
+      "accuracy": 0.825,
+      "precision": 0.8611,
+      "recall": 0.775,
+      "f1_score": 0.8158,
+      "roc_auc": 0.9325,
+      "false_positive_rate": 0.125,
+      "false_negative_rate": 0.225,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            35,
+            5
+          ],
+          [
+            9,
+            31
+          ]
+        ]
+      }
+    }
+  },
+  "cross_dataset_cifake": {
+    "dataset": "dragonintelligence/CIFAKE-image-dataset",
+    "split": "test",
+    "n": 60,
+    "default_0_50": {
+      "threshold": 0.5,
+      "accuracy": 0.5333,
+      "precision": 0.6,
+      "recall": 0.2,
+      "f1_score": 0.3,
+      "roc_auc": 0.6656,
+      "false_positive_rate": 0.1333,
+      "false_negative_rate": 0.8,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            26,
+            4
+          ],
+          [
+            24,
+            6
+          ]
+        ]
+      }
+    },
+    "calibrated": {
+      "threshold": 0.01,
+      "accuracy": 0.5667,
+      "precision": 0.5435,
+      "recall": 0.8333,
+      "f1_score": 0.6579,
+      "roc_auc": 0.6656,
+      "false_positive_rate": 0.7,
+      "false_negative_rate": 0.1667,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            9,
+            21
+          ],
+          [
+            5,
+            25
+          ]
+        ]
+      }
+    }
+  }
+}

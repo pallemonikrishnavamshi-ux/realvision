@@ -1,0 +1,33 @@
+# TRUEPIXEL — Development Progress Log
+
+## Phase 1 — Environment Inspection, Architecture & Model Feasibility (DONE)
+- Inspected host environment: Windows 11, 12 logical Intel CPU cores, 15.69 GB RAM, 269.6 GB free disk, Intel Iris Xe (CPU inference), Anaconda Python 3.13.9, Node v24.21.0, npm 11.19.0, Git 2.55.0.
+- Probed 14 candidate Hugging Face model repos directly via API & read raw configs/READMEs:
+  - Ruled out `Dafilab/ai-image-detector` (gated=auto).
+  - Selected **`buildborderless/CommunityForensics-DeepfakeDet-ViT`** (MIT, 21.8M params, ViT-Small, July 2026 fixed weights, 2.7M samples across 4,803 generators).
+  - Selected **`Fealtyy/deepfake-detector-efficientnet-b4`** (MIT, ~17.7M params, EfficientNet-B4, classic CNN Grad-CAM compatible).
+  - Retained `dima806/ai_vs_real_image_detection` (Apache-2.0, ViT-Base, 85.8M params) as optional evaluation benchmark candidate.
+- Verified exact `preprocessor_config.json` (`shortest_edge=440`, `center_crop=384`, CLIP mean/std) to prevent silent image squashing.
+
+## Phase 2 — Backend Architecture, ML Registry & Forensics (DONE)
+- Created isolated venv `backend/.venv`, installed CPU PyTorch `2.16.0+cpu`, torchvision `0.29.2+cpu`, FastAPI, SQLAlchemy, OpenCV, ReportLab, Transformers, timm, safetensors.
+- Implemented config, HMAC workspace isolation, file magic-byte validation, SQLAlchemy models, local private storage abstraction.
+- Implemented genuine forensic modules: ELA (`ela.py`), 2D FFT (`fft.py`), privacy-safe EXIF (`exif.py`), Laplacian noise residual (`noise.py`), grounded deterministic explainer (`explain.py`).
+- Implemented ML registry (`registry.py`), face detector (`face_detector.py`), classic EfficientNet Grad-CAM & ViT gradient-weighted patch attribution (`gradcam.py`).
+- Implemented FastAPI routes (`routes.py`), entrypoint (`main.py`), `Dockerfile`, and `render.yaml`.
+
+## Phase 3 — Professional Frontend Workspace (DONE)
+- Built React 18 + Vite + TypeScript + Tailwind CSS frontend with Inter typography, `#4F46E5` primary accent, clean light/dark themes.
+- Implemented collapsible ChatGPT-inspired sidebar, history search, date grouping, inline rename, delete confirmation, Home upload workspace, Image & Video Forensics pages, Saved Reports, Model Performance, and About System.
+
+## Phase 4–6 — Verification, Evaluation & Live E2E Testing (COMPLETED)
+- Verified frontend build (`tsc -b && vite build`, `72.4 kB` gzip JS bundle).
+- Backend pytest suite: **6 passed in 12.30s**.
+- Genuine model evaluation completed (zero fabricated metrics):
+  - `CommunityForensics ViT-Small`: `ROC-AUC = 0.9822` (n=60) and held-out `82.5%` acc / `0.9325` AUC (n=80 @ val-calibrated `0.01`).
+  - `EfficientNet-B4 (Fealtyy)`: **`92.5%` acc, `0.9211` F1, `0.9613` AUC**, CM `[[39,1],[5,35]]` on verified `ts0pwo/20K_real_and_deepfake_images` (n=80).
+  - Rejected `dima806 ViT-Base` (4× larger, 63.3% FPR) and `Deep-Fake-Detector-v2` (5× larger, 35.0% acc, 0.4569 AUC).
+  - Excluded `Hemg/deepfake-and-real-images` after empirically catching inverted HF label metadata.
+- Live E2E verification (`scripts/e2e_verify.py`) **100% PASS**: real image inference (`360.8 ms`), 6 forensic PNG assets, face-gate skip, search/rename/delete, cross-workspace `404` isolation, 5-frame async video job polling (`5% → 100%`), image PDF (`170.7 KB`), and video PDF (`4.4 KB`).
+- Browser Visual QA passed across desktop (`1280×800`), light/dark modes, and mobile (`390×844`) with zero console/network errors; fixed mobile clipping on `/performance` technical spec cards and rebuilt.
+- Live servers running locally: frontend `http://127.0.0.1:5173`, backend `http://127.0.0.1:8000`.

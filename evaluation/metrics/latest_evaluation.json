@@ -1,0 +1,186 @@
+{
+  "evaluated": true,
+  "generated_at": "2026-12-26T09:17:27.633088+00:00",
+  "dataset": {
+    "name": "Hemg/AI-Generated-vs-Real-Images-Datasets",
+    "source": "https://huggingface.co/datasets/Hemg/AI-Generated-vs-Real-Images-Datasets",
+    "license": "See dataset card on Hugging Face",
+    "split": "train (balanced sample)",
+    "total_samples": 60,
+    "class_distribution": {
+      "real": 30,
+      "ai_fake": 30
+    },
+    "notes": "Small balanced CPU evaluation subset sampled via Hugging Face datasets-server API. Reflects out-of-sample performance on this subset; larger multi-generator benchmarks are recommended before high-stakes deployment."
+  },
+  "models": [
+    {
+      "model_id": "buildborderless/CommunityForensics-DeepfakeDet-ViT",
+      "display_name": "CommunityForensics ViT-Small",
+      "task": "ai_generated",
+      "architecture": "ViTForImageClassification (vit_small_patch16_384)",
+      "parameter_count": 21811969,
+      "model_size_mb": 83.23,
+      "selected": true,
+      "dataset_name": "Hemg/AI-Generated-vs-Real-Images-Datasets",
+      "sample_count": 60,
+      "class_distribution": {
+        "real": 30,
+        "ai_fake": 30
+      },
+      "device": "cpu",
+      "threshold": 0.5,
+      "accuracy": 0.6833,
+      "precision": 1.0,
+      "recall": 0.3667,
+      "f1_score": 0.5366,
+      "roc_auc": 0.9822,
+      "false_positive_rate": 0.0,
+      "false_negative_rate": 0.6333,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            30,
+            0
+          ],
+          [
+            19,
+            11
+          ]
+        ]
+      },
+      "avg_latency_ms": 791.57,
+      "median_latency_ms": 723.54
+    },
+    {
+      "model_id": "dima806/ai_vs_real_image_detection",
+      "display_name": "ViT-Base AI-vs-Real (dima806)",
+      "task": "ai_generated",
+      "architecture": "ViTForImageClassification (vit-base-patch16-224)",
+      "parameter_count": 85800194,
+      "model_size_mb": 327.32,
+      "selected": false,
+      "dataset_name": "Hemg/AI-Generated-vs-Real-Images-Datasets",
+      "sample_count": 60,
+      "class_distribution": {
+        "real": 30,
+        "ai_fake": 30
+      },
+      "device": "cpu",
+      "threshold": 0.5,
+      "accuracy": 0.6833,
+      "precision": 0.6122,
+      "recall": 1.0,
+      "f1_score": 0.7595,
+      "roc_auc": 0.9611,
+      "false_positive_rate": 0.6333,
+      "false_negative_rate": 0.0,
+      "confusion_matrix": {
+        "labels": [
+          "Real (0)",
+          "AI / Fake (1)"
+        ],
+        "matrix": [
+          [
+            11,
+            19
+          ],
+          [
+            0,
+            30
+          ]
+        ]
+      },
+      "avg_latency_ms": 818.96,
+      "median_latency_ms": 758.65
+    },
+    {
+      "model_id": "Fealtyy/deepfake-detector-efficientnet-b4",
+      "display_name": "EfficientNet-B4 Deepfake Detector",
+      "task": "facial_deepfake",
+      "architecture": "EfficientNet-B4 (timm, 2-class head)",
+      "parameter_count": 17552202,
+      "model_size_mb": 67.5,
+      "selected": true,
+      "dataset_name": "ts0pwo/20K_real_and_deepfake_images",
+      "sample_count": 80,
+      "class_distribution": {
+        "real": 40,
+        "deepfake": 40
+      },
+      "accuracy": 0.925,
+      "precision": 0.9722,
+      "recall": 0.875,
+      "f1_score": 0.9211,
+      "roc_auc": 0.9613,
+      "false_positive_rate": 0.025,
+      "false_negative_rate": 0.125,
+      "confusion_matrix": {
+        "labels": [
+          "Real Face (0)",
+          "Deepfake Face (1)"
+        ],
+        "matrix": [
+          [
+            39,
+            1
+          ],
+          [
+            5,
+            35
+          ]
+        ]
+      },
+      "avg_latency_ms": 305.48,
+      "median_latency_ms": 296.17,
+      "device": "cpu",
+      "threshold": 0.5
+    },
+    {
+      "model_id": "prithivMLmods/Deep-Fake-Detector-v2-Model",
+      "display_name": "Deep-Fake-Detector-v2 (ViT-Base)",
+      "task": "facial_deepfake",
+      "architecture": "ViTForImageClassification (vit-base-patch16-224)",
+      "parameter_count": 85800194,
+      "model_size_mb": 327.32,
+      "selected": false,
+      "dataset_name": "ts0pwo/20K_real_and_deepfake_images",
+      "sample_count": 80,
+      "class_distribution": {
+        "real": 40,
+        "deepfake": 40
+      },
+      "accuracy": 0.35,
+      "precision": 0.4062,
+      "recall": 0.65,
+      "f1_score": 0.5,
+      "roc_auc": 0.4569,
+      "false_positive_rate": 0.95,
+      "false_negative_rate": 0.35,
+      "confusion_matrix": {
+        "labels": [
+          "Real Face (0)",
+          "Deepfake Face (1)"
+        ],
+        "matrix": [
+          [
+            2,
+            38
+          ],
+          [
+            14,
+            26
+          ]
+        ]
+      },
+      "avg_latency_ms": 760.98,
+      "median_latency_ms": 745.0,
+      "device": "cpu",
+      "threshold": 0.5
+    }
+  ]
+}

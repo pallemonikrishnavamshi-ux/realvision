@@ -1,0 +1,75 @@
+"""TRUEPIXEL FastAPI Application Entrypoint."""
+
+import logging
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.api.routes import router
+from app.core.config import get_settings
+from app.database.session import init_db
+from app.ml.registry import model_registry
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+)
+logger = logging.getLogger("truepixel")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    settings = get_settings()
+    init_db()
+    logger.info("TRUEPIXEL database initialized (%s)", settings.environment)
+    if settings.inference_preload_on_startup:
+        logger.info("Preloading ML models on startup...")
+        model_registry.load_ai_gen_model()
+        model_registry.load_deepfake_model()
+    yield
+    logger.info("TRUEPIXEL shutting down.")
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="TRUEPIXEL API",
+        description="Explainable AI for Image & Video Authenticity Analysis — Team Null Pointer",
+        version=settings.app_version,
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+        expose_headers=[settings.workspace_header_name, "X-TruePixel-Report-ID"],
+    )
+
+    @app.middleware("http")
+    async def log_requests(request: Request, call_next):
+        start = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        # Avoid logging media content or query secrets
+        logger.info("%s %s -> %s (%.1fms)", request.method, request.url.path, response.status_code, elapsed_ms)
+        return response
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(_request: Request, exc: Exception):
+        logger.exception("Unhandled error: %s", exc)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "An internal server error occurred. Please check server logs."},
+        )
+
+    app.include_router(router)
+    return app
+
+
+app = create_app()

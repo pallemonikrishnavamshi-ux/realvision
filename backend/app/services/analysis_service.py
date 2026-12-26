@@ -1,0 +1,673 @@
+"""Core analysis orchestration service (image analysis, background video jobs, DTO mapping)."""
+
+import io
+import logging
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import numpy as np
+from PIL import Image, ImageOps
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.core.security import generate_safe_storage_name, sanitize_filename
+from app.database.models import (
+    AnalysisResult,
+    AnalysisSession,
+    ForensicEvidence,
+    VideoSegment,
+)
+from app.database.session import SessionLocal
+from app.forensics.ela import compute_ela
+from app.forensics.exif import extract_exif
+from app.forensics.explain import build_image_explanation
+from app.forensics.fft import compute_fft
+from app.forensics.noise import compute_noise_consistency
+from app.ml.registry import model_registry
+from app.schemas.analysis import (
+    AnalysisDetailDTO,
+    AnalysisResultDTO,
+    AnalysisSummaryDTO,
+    ForensicEvidenceDTO,
+    VideoSegmentDTO,
+)
+from app.services.storage import storage_service
+from app.video.pipeline import (
+    aggregate_segments,
+    classify_frame_category,
+    encode_thumbnail_jpeg,
+    inspect_video_metadata,
+    sample_video_frames,
+)
+
+logger = logging.getLogger(__name__)
+
+_settings = get_settings()
+_VIDEO_SEMAPHORE = threading.Semaphore(max(1, _settings.max_concurrent_video_jobs))
+
+
+def _media_url(analysis_id: str, kind: str) -> str:
+    return f"/api/analyses/{analysis_id}/media?asset={kind}"
+
+
+def to_summary_dto(session: AnalysisSession) -> AnalysisSummaryDTO:
+    thumb_url = None
+    if session.media_type == "image" and session.media_storage_key:
+        thumb_url = _media_url(session.id, "original")
+    elif session.media_type == "video" and session.video_segments:
+        # Prefer first suspicious segment thumbnail, else first segment thumbnail
+        susp = next(
+            (s for s in session.video_segments if s.category in ("ai_generated", "facial_manipulation") and s.representative_frame_key),
+            None,
+        )
+        chosen = susp or next((s for s in session.video_segments if s.representative_frame_key), None)
+        if chosen:
+            thumb_url = _media_url(session.id, f"seg_frame_{chosen.id}")
+
+    return AnalysisSummaryDTO(
+        id=session.id,
+        title=session.title,
+        media_type=session.media_type,
+        original_filename=session.original_filename,
+        file_size_bytes=session.file_size_bytes,
+        status=session.status,
+        progress=session.progress,
+        progress_stage=session.progress_stage,
+        summary_verdict=session.summary_verdict,
+        summary_confidence=session.summary_confidence,
+        thumbnail_url=thumb_url,
+        created_at=session.created_at,
+        updated_at=session.updated_at,
+    )
+
+
+def to_detail_dto(session: AnalysisSession) -> AnalysisDetailDTO:
+    base = to_summary_dto(session)
+    results = [
+        AnalysisResultDTO(
+            id=r.id,
+            task=r.task,
+            model_name=r.model_name,
+            model_version=r.model_version,
+            status=r.status,
+            prediction=r.prediction,
+            confidence=r.confidence,
+            threshold=r.threshold,
+            inference_duration_ms=r.inference_duration_ms,
+            result_data=r.result_data,
+        )
+        for r in session.results
+    ]
+    evidence_items = [
+        ForensicEvidenceDTO(
+            id=e.id,
+            evidence_type=e.evidence_type,
+            label=e.label,
+            measurements=e.measurements,
+            visualization_url=_media_url(session.id, f"ev_{e.id}") if e.visualization_key else None,
+            explanation=e.explanation,
+        )
+        for e in session.evidence_items
+    ]
+    video_segments = [
+        VideoSegmentDTO(
+            id=s.id,
+            start_time_s=s.start_time_s,
+            end_time_s=s.end_time_s,
+            category=s.category,
+            frame_count=s.frame_count,
+            avg_ai_score=s.avg_ai_score,
+            avg_deepfake_score=s.avg_deepfake_score,
+            max_score=s.max_score,
+            representative_frame_url=_media_url(session.id, f"seg_frame_{s.id}") if s.representative_frame_key else None,
+            representative_heatmap_url=_media_url(session.id, f"seg_hm_{s.id}") if s.representative_heatmap_key else None,
+            representative_timestamp_s=s.representative_timestamp_s,
+            notes=s.notes,
+        )
+        for s in session.video_segments
+    ]
+    return AnalysisDetailDTO(
+        **base.model_dump(),
+        media_url=_media_url(session.id, "original") if session.media_storage_key else None,
+        media_mime_type=session.media_mime_type,
+        metadata_json=session.metadata_json,
+        error_message=session.error_message,
+        explanation_json=session.explanation_json,
+        results=results,
+        evidence_items=evidence_items,
+        video_segments=video_segments,
+        has_report=len(session.reports) > 0,
+    )
+
+
+def run_image_analysis(
+    db: Session,
+    workspace_id: str,
+    original_filename: str,
+    content_type: str,
+    raw_bytes: bytes,
+) -> AnalysisSession:
+    safe_orig = sanitize_filename(original_filename)
+    analysis_id = uuid.uuid4().hex
+    storage_key = f"{workspace_id}/{analysis_id}/{generate_safe_storage_name(safe_orig)}"
+
+    # Decode & verify image integrity before persisting
+    try:
+        pil_raw = Image.open(io.BytesIO(raw_bytes))
+        pil_raw.load()
+        orig_format = (pil_raw.format or "unknown").upper()
+        # Extract EXIF before applying transpose / converting
+        exif_stats, exif_expl = extract_exif(pil_raw, file_size_bytes=len(raw_bytes))
+        pil_img = ImageOps.exif_transpose(pil_raw).convert("RGB")
+        pil_img.format = orig_format
+    except Exception as exc:
+        raise ValueError(f"Invalid or corrupted image file: {exc}") from exc
+
+    storage_service.save_bytes(storage_key, raw_bytes)
+
+    title = Path(safe_orig).stem.replace("_", " ").replace("-", " ").strip()[:80] or "Image Analysis"
+    session = AnalysisSession(
+        id=analysis_id,
+        workspace_id=workspace_id,
+        title=title,
+        media_type="image",
+        original_filename=safe_orig,
+        media_storage_key=storage_key,
+        media_mime_type=content_type or f"image/{orig_format.lower()}",
+        file_size_bytes=len(raw_bytes),
+        metadata_json={
+            "width": pil_img.width,
+            "height": pil_img.height,
+            "format": orig_format,
+            "mode": pil_raw.mode,
+        },
+        status="processing",
+        progress=15,
+        progress_stage="Running AI-generated image detector...",
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+
+    try:
+        # 1. AI-generated image detector (CommunityForensics ViT-Small)
+        ai_res, ai_hm_bytes, ai_ov_bytes = model_registry.predict_ai_generated(pil_img, with_heatmap=True)
+        db.add(AnalysisResult(analysis_id=session.id, **ai_res))
+
+        # 2. Facial deepfake detector (EfficientNet-B4, gated by face detection)
+        df_res, df_hm_bytes, df_ov_bytes = model_registry.predict_facial_deepfake(pil_img, with_heatmap=True)
+        db.add(AnalysisResult(analysis_id=session.id, **df_res))
+
+        # If BOTH neural detectors failed to load, fail explicitly instead of pretending success
+        if ai_res["status"] == "unavailable" and df_res["status"] == "unavailable":
+            session.status = "failed"
+            session.progress = 0
+            session.progress_stage = "Model inference unavailable"
+            session.error_message = (
+                "No ML detectors could be loaded. Check server connectivity/weights cache. "
+                f"AI-Gen error: {ai_res['result_data'].get('error')} | "
+                f"Deepfake error: {df_res['result_data'].get('error')}"
+            )
+            db.commit()
+            db.refresh(session)
+            return session
+
+        # Store genuine model attribution visualizations
+        if ai_hm_bytes:
+            k_hm = f"{workspace_id}/{analysis_id}/ai_heatmap.png"
+            storage_service.save_bytes(k_hm, ai_hm_bytes)
+            db.add(
+                ForensicEvidence(
+                    analysis_id=session.id,
+                    evidence_type="ai_heatmap",
+                    label="AI Detector Patch Attribution Heatmap",
+                    measurements={"method": "vit_gradient_weighted_patch_attribution"},
+                    visualization_key=k_hm,
+                    explanation=(
+                        "Gradient-weighted patch token attribution from CommunityForensics ViT-Small. "
+                        "Highlights regions contributing most strongly to the model's prediction; "
+                        "does not independently prove manipulation."
+                    ),
+                )
+            )
+        if ai_ov_bytes:
+            k_ov = f"{workspace_id}/{analysis_id}/ai_heatmap_overlay.png"
+            storage_service.save_bytes(k_ov, ai_ov_bytes)
+            db.add(
+                ForensicEvidence(
+                    analysis_id=session.id,
+                    evidence_type="ai_heatmap_overlay",
+                    label="AI Detector Attribution Overlay",
+                    measurements={"method": "vit_gradient_weighted_patch_attribution", "alpha": 0.45},
+                    visualization_key=k_ov,
+                    explanation="Attribution heatmap blended over the original image for spatial localization review.",
+                )
+            )
+
+        if df_hm_bytes:
+            k_dfhm = f"{workspace_id}/{analysis_id}/face_gradcam.png"
+            storage_service.save_bytes(k_dfhm, df_hm_bytes)
+            db.add(
+                ForensicEvidence(
+                    analysis_id=session.id,
+                    evidence_type="face_gradcam",
+                    label="Facial Deepfake Grad-CAM Heatmap",
+                    measurements={
+                        "method": "cnn_gradcam_conv_head",
+                        "primary_face_bbox": df_res["result_data"].get("primary_face_bbox"),
+                    },
+                    visualization_key=k_dfhm,
+                    explanation=(
+                        "Classic convolutional Grad-CAM from EfficientNet-B4's final `conv_head` layer "
+                        "computed on the detected face crop and projected onto the original image."
+                    ),
+                )
+            )
+        if df_ov_bytes:
+            k_dfov = f"{workspace_id}/{analysis_id}/face_gradcam_overlay.png"
+            storage_service.save_bytes(k_dfov, df_ov_bytes)
+            db.add(
+                ForensicEvidence(
+                    analysis_id=session.id,
+                    evidence_type="face_gradcam_overlay",
+                    label="Facial Deepfake Grad-CAM Overlay",
+                    measurements={"method": "cnn_gradcam_conv_head", "alpha": 0.45},
+                    visualization_key=k_dfov,
+                    explanation="Facial Grad-CAM heatmap blended over the original image.",
+                )
+            )
+
+        # 3. Traditional Digital Image Forensics
+        ela_bytes, ela_stats, ela_expl = compute_ela(pil_img)
+        k_ela = f"{workspace_id}/{analysis_id}/ela.png"
+        storage_service.save_bytes(k_ela, ela_bytes)
+        db.add(
+            ForensicEvidence(
+                analysis_id=session.id,
+                evidence_type="ela",
+                label="Error Level Analysis (ELA)",
+                measurements=ela_stats,
+                visualization_key=k_ela,
+                explanation=ela_expl,
+            )
+        )
+
+        fft_bytes, fft_stats, fft_expl = compute_fft(pil_img)
+        k_fft = f"{workspace_id}/{analysis_id}/fft.png"
+        storage_service.save_bytes(k_fft, fft_bytes)
+        db.add(
+            ForensicEvidence(
+                analysis_id=session.id,
+                evidence_type="fft",
+                label="2D FFT Frequency Spectrum",
+                measurements=fft_stats,
+                visualization_key=k_fft,
+                explanation=fft_expl,
+            )
+        )
+
+        noise_bytes, noise_stats, noise_expl = compute_noise_consistency(pil_img)
+        k_noise = f"{workspace_id}/{analysis_id}/noise_map.png"
+        storage_service.save_bytes(k_noise, noise_bytes)
+        db.add(
+            ForensicEvidence(
+                analysis_id=session.id,
+                evidence_type="noise_consistency",
+                label="Local Noise Residual Consistency",
+                measurements=noise_stats,
+                visualization_key=k_noise,
+                explanation=noise_expl,
+            )
+        )
+
+        db.add(
+            ForensicEvidence(
+                analysis_id=session.id,
+                evidence_type="exif",
+                label="EXIF Metadata Integrity",
+                measurements=exif_stats,
+                visualization_key=None,
+                explanation=exif_expl,
+            )
+        )
+
+        # 4. Grounded deterministic explanation
+        explanation = build_image_explanation(
+            ai_result=ai_res,
+            deepfake_result=df_res,
+            ela_stats=ela_stats,
+            fft_stats=fft_stats,
+            exif_stats=exif_stats,
+            noise_stats=noise_stats,
+        )
+
+        session.summary_verdict = explanation["verdict"]
+        session.summary_confidence = explanation["summary_score"]
+        session.explanation_json = explanation
+        session.status = "completed"
+        session.progress = 100
+        session.progress_stage = "Completed"
+        session.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(session)
+        return session
+
+    except Exception as exc:
+        logger.exception("Image analysis failed for %s: %s", analysis_id, exc)
+        session.status = "failed"
+        session.progress = 0
+        session.progress_stage = "Failed"
+        session.error_message = str(exc)
+        db.commit()
+        db.refresh(session)
+        return session
+
+
+def enqueue_video_analysis(
+    db: Session,
+    workspace_id: str,
+    original_filename: str,
+    content_type: str,
+    raw_bytes: bytes,
+) -> AnalysisSession:
+    settings = get_settings()
+    safe_orig = sanitize_filename(original_filename)
+    analysis_id = uuid.uuid4().hex
+    storage_key = f"{workspace_id}/{analysis_id}/{generate_safe_storage_name(safe_orig)}"
+
+    # Write temporarily to validate codec & duration before accepting job
+    tmp_path = Path(settings.tmp_dir) / f"{analysis_id}_{generate_safe_storage_name(safe_orig)}"
+    tmp_path.write_bytes(raw_bytes)
+    try:
+        vmeta = inspect_video_metadata(tmp_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    if vmeta["duration_s"] > settings.max_video_duration_seconds:
+        tmp_path.unlink(missing_ok=True)
+        raise ValueError(
+            f"Video duration ({vmeta['duration_s']:.1f}s) exceeds the maximum allowed "
+            f"{settings.max_video_duration_seconds} seconds."
+        )
+
+    storage_service.save_file(storage_key, tmp_path)
+    title = Path(safe_orig).stem.replace("_", " ").replace("-", " ").strip()[:80] or "Video Analysis"
+
+    session = AnalysisSession(
+        id=analysis_id,
+        workspace_id=workspace_id,
+        title=title,
+        media_type="video",
+        original_filename=safe_orig,
+        media_storage_key=storage_key,
+        media_mime_type=content_type or "video/mp4",
+        file_size_bytes=len(raw_bytes),
+        metadata_json={
+            **vmeta,
+            "sample_fps": settings.video_sample_fps,
+            "analyzed_frames": 0,
+            "suspicious_duration_s": 0.0,
+        },
+        status="pending",
+        progress=5,
+        progress_stage="Queued for frame extraction...",
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+
+    # Spawn background worker thread
+    worker = threading.Thread(
+        target=_run_video_job,
+        args=(analysis_id, workspace_id, tmp_path, vmeta),
+        daemon=True,
+        name=f"truepixel-video-{analysis_id[:8]}",
+    )
+    worker.start()
+    return session
+
+
+def _run_video_job(
+    analysis_id: str,
+    workspace_id: str,
+    tmp_path: Path,
+    vmeta: Dict[str, object],
+) -> None:
+    settings = get_settings()
+    acquired = _VIDEO_SEMAPHORE.acquire(blocking=True)
+    db = SessionLocal()
+    try:
+        session = db.get(AnalysisSession, analysis_id)
+        if not session:
+            return
+
+        session.status = "processing"
+        session.progress = 10
+        session.progress_stage = "Extracting sampled frames..."
+        db.commit()
+
+        sample_fps = settings.video_sample_fps
+        max_frames = max(1, int(settings.max_video_duration_seconds * sample_fps) + 1)
+        frames = sample_video_frames(tmp_path, sample_fps=sample_fps, max_frames=max_frames)
+        total = len(frames)
+
+        frame_records: List[Dict[str, object]] = []
+        ai_scores: List[float] = []
+        df_scores: List[float] = []
+        ai_latencies: List[float] = []
+        df_latencies: List[float] = []
+        faces_found_frames = 0
+        ai_model_info = None
+        df_model_info = None
+
+        for idx, (ts, frame_img) in enumerate(frames):
+            pct = 15 + int(((idx + 1) / max(total, 1)) * 70)
+            session.progress = pct
+            session.progress_stage = f"Analyzing frame {idx + 1} of {total} (t={ts:.1f}s)..."
+            db.commit()
+
+            ai_res, _, ai_ov = model_registry.predict_ai_generated(frame_img, with_heatmap=True)
+            df_res, _, df_ov = model_registry.predict_facial_deepfake(frame_img, with_heatmap=True)
+            ai_model_info = ai_res
+            df_model_info = df_res
+
+            category, ai_score, df_score = classify_frame_category(ai_res, df_res)
+            if ai_score is not None:
+                ai_scores.append(ai_score)
+            if ai_res.get("inference_duration_ms") is not None:
+                ai_latencies.append(float(ai_res["inference_duration_ms"]))
+            if df_score is not None:
+                df_scores.append(df_score)
+                faces_found_frames += 1
+            if df_res.get("inference_duration_ms") is not None and df_res.get("status") == "completed":
+                df_latencies.append(float(df_res["inference_duration_ms"]))
+
+            # Store thumbnail for every frame so representative picks are always available;
+            # store heatmap overlay when frame is suspicious or first frame
+            frame_key = f"{workspace_id}/{analysis_id}/frames/f_{idx:03d}.jpg"
+            storage_service.save_bytes(frame_key, encode_thumbnail_jpeg(frame_img))
+
+            hm_key = None
+            chosen_ov = df_ov if (category == "facial_manipulation" and df_ov) else ai_ov
+            if chosen_ov and (category in ("ai_generated", "facial_manipulation", "inconclusive") or idx == 0):
+                hm_key = f"{workspace_id}/{analysis_id}/frames/hm_{idx:03d}.png"
+                storage_service.save_bytes(hm_key, chosen_ov)
+
+            frame_records.append(
+                {
+                    "index": idx,
+                    "timestamp_s": ts,
+                    "category": category,
+                    "ai_score": ai_score,
+                    "df_score": df_score,
+                    "frame_key": frame_key,
+                    "heatmap_key": hm_key,
+                }
+            )
+
+        session.progress = 90
+        session.progress_stage = "Aggregating suspicious intervals..."
+        db.commit()
+
+        step_s = 1.0 / max(0.1, sample_fps)
+        duration_s = float(vmeta.get("duration_s", total * step_s))
+        segments = aggregate_segments(frame_records, duration_s=duration_s, step_s=step_s)
+
+        suspicious_duration = 0.0
+        has_ai = False
+        has_df = False
+        has_inc = False
+        for seg in segments:
+            if seg["category"] in ("ai_generated", "facial_manipulation"):
+                suspicious_duration += float(seg["end_time_s"]) - float(seg["start_time_s"])
+            if seg["category"] == "ai_generated":
+                has_ai = True
+            elif seg["category"] == "facial_manipulation":
+                has_df = True
+            elif seg["category"] == "inconclusive":
+                has_inc = True
+            db.add(VideoSegment(analysis_id=session.id, **seg))
+
+        # Store aggregated model results
+        if ai_model_info:
+            db.add(
+                AnalysisResult(
+                    analysis_id=session.id,
+                    task="ai_generated",
+                    model_name=ai_model_info["model_name"],
+                    model_version=ai_model_info["model_version"],
+                    status="completed" if ai_scores else ai_model_info["status"],
+                    prediction=(
+                        "potential_ai_generated"
+                        if has_ai
+                        else ("inconclusive" if any(f["category"] == "inconclusive" for f in frame_records) else "no_anomaly_detected")
+                    ) if ai_scores else None,
+                    confidence=round(float(max(ai_scores)), 4) if ai_scores else None,
+                    threshold=ai_model_info["threshold"],
+                    inference_duration_ms=round(float(np.mean(ai_latencies)), 2) if ai_latencies else None,
+                    result_data={
+                        "model_id": ai_model_info["result_data"].get("model_id"),
+                        "frames_analyzed": len(ai_scores),
+                        "mean_fake_probability": round(float(np.mean(ai_scores)), 4) if ai_scores else None,
+                        "max_fake_probability": round(float(np.max(ai_scores)), 4) if ai_scores else None,
+                    },
+                )
+            )
+        if df_model_info:
+            db.add(
+                AnalysisResult(
+                    analysis_id=session.id,
+                    task="facial_deepfake",
+                    model_name=df_model_info["model_name"],
+                    model_version=df_model_info["model_version"],
+                    status="completed" if df_scores else "not_applicable",
+                    prediction=(
+                        "potential_facial_manipulation"
+                        if has_df
+                        else "no_anomaly_detected"
+                    ) if df_scores else "not_applicable",
+                    confidence=round(float(max(df_scores)), 4) if df_scores else None,
+                    threshold=df_model_info["threshold"],
+                    inference_duration_ms=round(float(np.mean(df_latencies)), 2) if df_latencies else None,
+                    result_data={
+                        "model_id": df_model_info["result_data"].get("model_id"),
+                        "frames_with_faces": faces_found_frames,
+                        "mean_fake_probability": round(float(np.mean(df_scores)), 4) if df_scores else None,
+                        "max_fake_probability": round(float(np.max(df_scores)), 4) if df_scores else None,
+                    },
+                )
+            )
+
+        if has_ai and has_df:
+            verdict = "potential_ai_and_face_manipulation"
+            headline = "Potential AI-Generated & Facial Manipulation Intervals Detected"
+        elif has_df:
+            verdict = "potential_facial_manipulation"
+            headline = "Potential Facial Manipulation Intervals Detected"
+        elif has_ai:
+            verdict = "potential_ai_generated"
+            headline = "Potential AI-Generated Intervals Detected"
+        elif has_inc:
+            verdict = "inconclusive"
+            headline = "Inconclusive — Borderline Frame Scores Detected"
+        elif not ai_scores and not df_scores:
+            session.status = "failed"
+            session.progress = 0
+            session.progress_stage = "Model inference unavailable"
+            session.error_message = "No ML models were available to analyze video frames."
+            db.commit()
+            return
+        else:
+            verdict = "no_detected_anomaly"
+            headline = "No Strong Anomaly Detected in Sampled Frames"
+
+        peak_score = max(
+            [max(ai_scores) if ai_scores else 0.0, max(df_scores) if df_scores else 0.0]
+        )
+
+        # Save compact per-frame timeline series for UI inspection
+        timeline_series = [
+            {
+                "t": f["timestamp_s"],
+                "category": f["category"],
+                "ai_score": round(float(f["ai_score"]), 4) if f["ai_score"] is not None else None,
+                "df_score": round(float(f["df_score"]), 4) if f["df_score"] is not None else None,
+            }
+            for f in frame_records
+        ]
+
+        session.metadata_json = {
+            **vmeta,
+            "sample_fps": sample_fps,
+            "analyzed_frames": total,
+            "frames_with_faces": faces_found_frames,
+            "suspicious_duration_s": round(suspicious_duration, 2),
+            "timeline_series": timeline_series,
+        }
+        session.summary_verdict = verdict
+        session.summary_confidence = round(float(peak_score), 4)
+        session.explanation_json = {
+            "verdict": verdict,
+            "headline": headline,
+            "what": [
+                f"Analyzed {total} sampled frame(s) across {duration_s:.1f}s at {sample_fps:.1f} frame(s)/sec.",
+                f"Estimated suspicious duration: {suspicious_duration:.1f}s across {sum(1 for s in segments if s['category'] in ('ai_generated', 'facial_manipulation'))} interval(s).",
+                f"Faces detected in {faces_found_frames} of {total} sampled frame(s).",
+            ],
+            "why": [
+                f"Peak AI-generated frame score: {max(ai_scores) * 100:.1f}%." if ai_scores else "AI-generated detector did not produce frame scores.",
+                f"Peak facial deepfake frame score: {max(df_scores) * 100:.1f}%." if df_scores else "No human faces were detected in sampled frames for face-specific scoring.",
+            ],
+            "where": "Use the colour-coded timeline below and click any suspicious timestamp to seek the video player directly to that moment.",
+            "limitations": [
+                "Analysis uses frame-level image classifiers sampled at discrete intervals — NOT a dedicated temporal video deepfake model.",
+                "Timestamp localization is approximate and depends on the sampling rate. Unsampled intermediate frames were NOT analyzed.",
+                "Audio tracks are not analyzed in this release.",
+            ],
+            "confidence_note": "Peak and interval scores represent raw model outputs across sampled frames and do not guarantee authenticity.",
+            "summary_score": round(float(peak_score), 4),
+        }
+        session.status = "completed"
+        session.progress = 100
+        session.progress_stage = "Completed"
+        session.updated_at = datetime.now(timezone.utc)
+        db.commit()
+
+    except Exception as exc:
+        logger.exception("Video job failed for %s: %s", analysis_id, exc)
+        session = db.get(AnalysisSession, analysis_id)
+        if session:
+            session.status = "failed"
+            session.progress = 0
+            session.progress_stage = "Failed"
+            session.error_message = str(exc)
+            db.commit()
+    finally:
+        db.close()
+        tmp_path.unlink(missing_ok=True)
+        if acquired:
+            _VIDEO_SEMAPHORE.release()

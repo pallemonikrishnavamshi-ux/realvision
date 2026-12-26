@@ -1,0 +1,49 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+
+# Local databases & runtime data
+*.db
+*.sqlite
+*.sqlite3
+backend/data/storage/*
+!backend/data/storage/.gitkeep
+backend/data/tmp/*
+!backend/data/tmp/.gitkeep
+
+# Model weights cache (download via script, never commit large weights)
+models_cache/
+*.safetensors
+*.pth
+*.pt
+*.onnx
+*.bin
+
+# Datasets (never commit large datasets)
+datasets/
+evaluation/data/
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,86 @@
+"""Application configuration using Pydantic Settings."""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import List
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR.parent / ".env"),
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = "TRUEPIXEL"
+    app_version: str = "1.0.0"
+    environment: str = "development"
+
+    # Database
+    database_url: str = f"sqlite:///{(BASE_DIR / 'data' / 'truepixel.db').as_posix()}"
+
+    # CORS
+    frontend_origin: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
+
+    # Workspace Isolation
+    secret_key: str = "truepixel-dev-secret-change-in-production"
+    workspace_cookie_name: str = "truepixel_workspace"
+    workspace_cookie_secure: bool = False
+    workspace_header_name: str = "X-TruePixel-Workspace"
+
+    # ML Models
+    model_weights_path: str = str(BASE_DIR / "data" / "models_cache")
+    model_device: str = "cpu"
+    enable_ai_gen_model: bool = True
+    enable_deepfake_model: bool = True
+    ai_gen_model_id: str = "buildborderless/CommunityForensics-DeepfakeDet-ViT"
+    deepfake_model_id: str = "Fealtyy/deepfake-detector-efficientnet-b4"
+    ai_gen_threshold: float = 0.50
+    deepfake_threshold: float = 0.50
+    inconclusive_margin: float = 0.10
+    inference_preload_on_startup: bool = False
+
+    # Upload & Video Limits
+    max_image_size_mb: int = 10
+    max_video_size_mb: int = 25
+    max_video_duration_seconds: int = 60
+    video_sample_fps: float = 1.0
+    max_concurrent_video_jobs: int = 1
+
+    # Storage
+    storage_backend: str = "local"
+    storage_local_dir: str = str(BASE_DIR / "data" / "storage")
+    tmp_dir: str = str(BASE_DIR / "data" / "tmp")
+
+    # Evaluation metrics directory
+    eval_metrics_dir: str = str(BASE_DIR.parent / "evaluation" / "metrics")
+
+    @property
+    def cors_origins(self) -> List[str]:
+        return [o.strip() for o in self.frontend_origin.split(",") if o.strip()]
+
+    @property
+    def max_image_bytes(self) -> int:
+        return self.max_image_size_mb * 1024 * 1024
+
+    @property
+    def max_video_bytes(self) -> int:
+        return self.max_video_size_mb * 1024 * 1024
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    settings = Settings()
+    Path(settings.storage_local_dir).mkdir(parents=True, exist_ok=True)
+    Path(settings.tmp_dir).mkdir(parents=True, exist_ok=True)
+    Path(settings.model_weights_path).mkdir(parents=True, exist_ok=True)
+    if settings.database_url.startswith("sqlite:///"):
+        db_path = Path(settings.database_url.replace("sqlite:///", "", 1))
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    return settings

@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     video_scene_change_threshold: float = 50.0
     max_concurrent_video_jobs: int = 1
 
+    # Audio Deepfake Detection (disabled until a candidate passes independent validation)
+    audio_enabled: bool = False
+    max_audio_size_mb: int = 15
+    max_audio_duration_seconds: int = 120
+
     # Storage
     storage_backend: str = "local"
     storage_local_dir: str = str(BASE_DIR / "data" / "storage")

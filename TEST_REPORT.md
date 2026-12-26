@@ -145,3 +145,17 @@ Artifacts: [video_ar_full_comparison.json](evaluation/metrics/video_ar_full_comp
 - `pytest backend/tests -v`: **7 passed in 5.77s**.
 - Frontend build (`npm run build`): **PASS** (`3.31s`, `73.34 kB` gzip JS).
 - Instant rollback preserved via `AI_GEN_BACKEND=vit_ensemble`.
+
+
+---
+
+## v4.1 Verification Summary (2026-12-27)
+
+- **Backend tests (`pytest backend\tests -v`):** **10 passed** (includes duplicate title check, dynamic suggestions, 409 case-insensitive rename conflict, revision history diff, missing-media re-analyze 404, non-overlapping video duration breakdown, upload validation, workspace isolation).
+- **Frontend type-check & build (`tsc -b && vite build`):** **PASS**.
+- **Static React Hooks check (`scripts/check_react_hooks.py`):** **PASS** (zero hooks after conditional returns).
+- **Database backups preserved:**
+  - `backend/data/backup_before_history_fix_20261227_011038/truepixel.db`
+  - `backend/data/backup_before_master_v5_20261227_035608/truepixel.db`
+- **Live migration & API verification:** Verified via server restart & live check (non-destructive migration adds `normalized_title`, `parent_analysis_id`, `root_analysis_id`, `revision_number`, and deduplicates historical collisions without data loss).
+- **Audio feasibility blocker verified:** 3 lightweight HF models scored `46.7%–53.3%` on 60 independent modern clips (`garystafford/deepfake-audio-detection`); Audio Analysis remains disabled (`audio_enabled=False`).

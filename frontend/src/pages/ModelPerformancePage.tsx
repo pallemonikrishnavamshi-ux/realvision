@@ -265,6 +265,117 @@ export function ModelPerformancePage() {
         </>
       )}
 
+      {/* True OS Process RAM & FPS Audit */}
+      {data.ram_audit && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            CPU Runtime &amp; True OS Process Memory Benchmark
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Measured via Win32 <code className="font-mono text-[11px]">GetProcessMemoryInfo</code> (actual OS working set, including native PyTorch/OpenCV allocations).
+          </p>
+          <div className="mt-3 grid gap-3 text-xs sm:grid-cols-3">
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="text-[11px] text-slate-500">After SMOGY V4 Load</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                {data.ram_audit.rss_after_ai_load_mb.toFixed(1)} MB
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="text-[11px] text-slate-500">Peak OS RSS (SMOGY + EffNet-B4)</div>
+              <div className="mt-0.5 text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                {data.ram_audit.peak_process_rss_mb.toFixed(1)} MB
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="text-[11px] text-slate-500">Minimum Render Plan</div>
+              <div className="mt-0.5 text-base font-semibold text-slate-900 dark:text-slate-100">
+                2 GB RAM (Standard)
+              </div>
+            </div>
+          </div>
+          {data.ram_audit.fps_comparison && (
+            <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3 py-1.5">Sampling Rate</th>
+                    <th className="px-3 py-1.5">Frames</th>
+                    <th className="px-3 py-1.5">Total Time</th>
+                    <th className="px-3 py-1.5">Latency/Frame</th>
+                    <th className="px-3 py-1.5">Flagged Duration</th>
+                    <th className="px-3 py-1.5">Peak OS RSS</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {Object.entries(data.ram_audit.fps_comparison).map(([k, v]) => (
+                    <tr key={k}>
+                      <td className="px-3 py-1.5 font-medium text-slate-800 dark:text-slate-200">{k.replace('_', ' ').toUpperCase()}</td>
+                      <td className="px-3 py-1.5 tabular-nums">{v.frames}</td>
+                      <td className="px-3 py-1.5 tabular-nums">{v.total_time_s.toFixed(2)}s</td>
+                      <td className="px-3 py-1.5 tabular-nums">{v.avg_ms_per_frame.toFixed(0)} ms</td>
+                      <td className="px-3 py-1.5 tabular-nums">{v.flagged_duration_s.toFixed(1)}s</td>
+                      <td className="px-3 py-1.5 tabular-nums">{v.peak_rss_mb.toFixed(1)} MB</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Audio Deepfake Detection Feasibility Benchmark (separate section — NOT integrated) */}
+      {data.audio_evaluation && data.audio_evaluation.models.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Audio Synthetic Speech Detection — Pilot Benchmark (Not Integrated)
+            </h3>
+            <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
+              Blocked — Below Reliability Threshold
+            </span>
+          </div>
+          <p className="mb-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            Evaluated independently on <strong className="text-slate-700 dark:text-slate-300">{data.audio_evaluation.dataset}</strong>.
+            All three lightweight (&lt;400 MB) public checkpoints failed to generalize reliably to modern real-world speech (46.7%–53.3% accuracy, 36.7%–55.0% EER), so Audio Analysis is intentionally kept disabled in production.
+          </p>
+          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                <tr>
+                  <th className="px-3 py-2">Candidate Model</th>
+                  <th className="px-3 py-2">License</th>
+                  <th className="px-3 py-2">Size</th>
+                  <th className="px-3 py-2">Accuracy</th>
+                  <th className="px-3 py-2">F1</th>
+                  <th className="px-3 py-2">ROC-AUC</th>
+                  <th className="px-3 py-2">EER</th>
+                  <th className="px-3 py-2">Latency</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {data.audio_evaluation.models.map((am) => (
+                  <tr key={am.model_id}>
+                    <td className="px-3 py-2">
+                      <div className="font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">{am.model_id}</div>
+                      <div className="text-[11px] text-slate-400">{am.architecture}</div>
+                    </td>
+                    <td className="px-3 py-2 uppercase text-slate-500">{am.license}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.model_size_mb.toFixed(1)} MB</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-medium tabular-nums">{formatPercent(am.accuracy)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatPercent(am.f1_score)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.roc_auc.toFixed(4)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatPercent(am.equal_error_rate)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.avg_latency_ms.toFixed(0)} ms</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {/* Live Deployed Model Technical Information */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
         <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-slate-100">

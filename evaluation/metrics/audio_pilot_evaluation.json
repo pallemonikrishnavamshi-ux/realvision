@@ -1,0 +1,493 @@
+{
+  "evaluated": true,
+  "generated_at": "2026-12-26T22:43:45.246845+00:00",
+  "model_id": "MelodyMachine/Deepfake-audio-detection-V2",
+  "display_name": "Wav2Vec2-Base Deepfake Audio Detector V2",
+  "task": "audio_deepfake",
+  "architecture": "Wav2Vec2ForSequenceClassification (wav2vec2-base)",
+  "license": "apache-2.0",
+  "id2label": {
+    "0": "fake",
+    "1": "real"
+  },
+  "fake_index": 0,
+  "parameter_count": 94569090,
+  "model_size_mb": 378.3,
+  "dataset_name": "garystafford/deepfake-audio-detection",
+  "dataset_license": "cc-by-4.0",
+  "sample_count": 60,
+  "class_distribution": {
+    "real": 30,
+    "fake": 30
+  },
+  "threshold": 0.5,
+  "accuracy": 0.4667,
+  "precision": 0.25,
+  "recall": 0.0333,
+  "f1_score": 0.0588,
+  "roc_auc": 0.4628,
+  "equal_error_rate": 0.55,
+  "eer_threshold": 0.0,
+  "false_positive_rate": 0.1,
+  "false_negative_rate": 0.9667,
+  "confusion_matrix": {
+    "labels": [
+      "Real Speech (0)",
+      "Synthetic Speech (1)"
+    ],
+    "matrix": [
+      [
+        27,
+        3
+      ],
+      [
+        29,
+        1
+      ]
+    ]
+  },
+  "avg_latency_ms": 731.5,
+  "median_latency_ms": 736.9,
+  "load_time_s": 24.81,
+  "rss_after_load_mb": 782.1,
+  "peak_process_rss_mb": 1012.0,
+  "device": "cpu",
+  "mp3_ffmpeg_ok": true,
+  "edge_cases": {
+    "silence_3s": {
+      "rms": 0.0,
+      "raw_fake_prob": 0.0011
+    },
+    "sine_440hz_3s": {
+      "rms": 0.21213,
+      "raw_fake_prob": 0.9783
+    },
+    "mp3_roundtrip_sample0": {
+      "fake_prob": 0.0,
+      "orig_fake_prob": 0.0
+    }
+  },
+  "samples": [
+    {
+      "file": "real/yt_0000_p2_part_167.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 634.1,
+      "dur_s": 5.24
+    },
+    {
+      "file": "real/yt_0001_part_001.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 495.6,
+      "dur_s": 5.0
+    },
+    {
+      "file": "real/yt_0002_part_003.flac",
+      "label": 0,
+      "fake_prob": 0.0001,
+      "latency_ms": 897.2,
+      "dur_s": 8.53
+    },
+    {
+      "file": "real/yt_0003_part_001.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 612.9,
+      "dur_s": 4.93
+    },
+    {
+      "file": "real/yt_0004_part_001.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 842.7,
+      "dur_s": 7.56
+    },
+    {
+      "file": "real/yt_0005_part_001.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 555.5,
+      "dur_s": 4.24
+    },
+    {
+      "file": "real/yt_0006_p2_part_007.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 682.4,
+      "dur_s": 6.83
+    },
+    {
+      "file": "real/yt_0007_p2_part_028.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 789.2,
+      "dur_s": 6.9
+    },
+    {
+      "file": "real/yt_0008_p2_part_258.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 776.2,
+      "dur_s": 6.6
+    },
+    {
+      "file": "real/yt_0009_p2_part_276.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 734.6,
+      "dur_s": 7.42
+    },
+    {
+      "file": "real/yt_0010_part_001.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 395.4,
+      "dur_s": 3.45
+    },
+    {
+      "file": "real/yt_0011_p2_part_176.flac",
+      "label": 0,
+      "fake_prob": 0.9608,
+      "latency_ms": 806.4,
+      "dur_s": 6.84
+    },
+    {
+      "file": "real/yt_0012_p2_part_173.flac",
+      "label": 0,
+      "fake_prob": 0.0001,
+      "latency_ms": 669.9,
+      "dur_s": 5.48
+    },
+    {
+      "file": "real/yt_0013_p2_part_112.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 661.0,
+      "dur_s": 6.77
+    },
+    {
+      "file": "real/yt_0000_part_001.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 503.2,
+      "dur_s": 4.64
+    },
+    {
+      "file": "real/yt_0001_part_003.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 634.3,
+      "dur_s": 5.97
+    },
+    {
+      "file": "real/yt_0002_part_004.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 432.8,
+      "dur_s": 3.44
+    },
+    {
+      "file": "real/yt_0003_part_002.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 352.8,
+      "dur_s": 2.77
+    },
+    {
+      "file": "real/yt_0004_part_003.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 626.9,
+      "dur_s": 5.95
+    },
+    {
+      "file": "real/yt_0005_part_002.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 665.3,
+      "dur_s": 5.4
+    },
+    {
+      "file": "real/yt_0006_p2_part_010.flac",
+      "label": 0,
+      "fake_prob": 1.0,
+      "latency_ms": 741.0,
+      "dur_s": 6.83
+    },
+    {
+      "file": "real/yt_0007_p2_part_029.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 766.1,
+      "dur_s": 6.9
+    },
+    {
+      "file": "real/yt_0008_p2_part_259.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 704.0,
+      "dur_s": 6.6
+    },
+    {
+      "file": "real/yt_0009_p2_part_277.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 866.2,
+      "dur_s": 7.42
+    },
+    {
+      "file": "real/yt_0010_part_002.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 349.1,
+      "dur_s": 2.62
+    },
+    {
+      "file": "real/yt_0011_p2_part_177.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 725.3,
+      "dur_s": 6.84
+    },
+    {
+      "file": "real/yt_0012_p2_part_174.flac",
+      "label": 0,
+      "fake_prob": 0.9997,
+      "latency_ms": 542.0,
+      "dur_s": 5.48
+    },
+    {
+      "file": "real/yt_0013_p2_part_113.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 687.2,
+      "dur_s": 6.77
+    },
+    {
+      "file": "real/yt_0000_part_002.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 687.2,
+      "dur_s": 5.79
+    },
+    {
+      "file": "real/yt_0001_part_005.flac",
+      "label": 0,
+      "fake_prob": 0.0,
+      "latency_ms": 456.0,
+      "dur_s": 3.36
+    },
+    {
+      "file": "fake/el_0001_c_part_002.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 416.4,
+      "dur_s": 3.61
+    },
+    {
+      "file": "fake/el_0002_c_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 325.5,
+      "dur_s": 2.69
+    },
+    {
+      "file": "fake/el_0003_c_part_004.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 469.8,
+      "dur_s": 3.3
+    },
+    {
+      "file": "fake/el_0004_c_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 739.1,
+      "dur_s": 3.82
+    },
+    {
+      "file": "fake/el_0005_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1055.8,
+      "dur_s": 4.26
+    },
+    {
+      "file": "fake/el_0006_c_part_002.flac",
+      "label": 1,
+      "fake_prob": 1.0,
+      "latency_ms": 743.1,
+      "dur_s": 2.6
+    },
+    {
+      "file": "fake/el_0007_c_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1104.3,
+      "dur_s": 4.04
+    },
+    {
+      "file": "fake/el_0008_c_part_003.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1079.1,
+      "dur_s": 4.05
+    },
+    {
+      "file": "fake/el_0009_c_part_004.flac",
+      "label": 1,
+      "fake_prob": 0.0001,
+      "latency_ms": 775.4,
+      "dur_s": 2.59
+    },
+    {
+      "file": "fake/el_0010_c_part_005.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 971.3,
+      "dur_s": 2.67
+    },
+    {
+      "file": "fake/el_0011_c_part_010.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 781.8,
+      "dur_s": 2.76
+    },
+    {
+      "file": "fake/el_0012_c_part_008.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 806.4,
+      "dur_s": 2.77
+    },
+    {
+      "file": "fake/el_0013_c_part_007.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1084.8,
+      "dur_s": 3.96
+    },
+    {
+      "file": "fake/el_0014_c_part_004.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 928.2,
+      "dur_s": 3.03
+    },
+    {
+      "file": "fake/el_0015_c_part_009.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1129.3,
+      "dur_s": 3.7
+    },
+    {
+      "file": "fake/el_0016_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1310.1,
+      "dur_s": 4.9
+    },
+    {
+      "file": "fake/el_0017_c_part_002.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 902.2,
+      "dur_s": 3.19
+    },
+    {
+      "file": "fake/el_0018_c_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1095.0,
+      "dur_s": 3.83
+    },
+    {
+      "file": "fake/el_0019_c_part_002.flac",
+      "label": 1,
+      "fake_prob": 0.002,
+      "latency_ms": 1079.4,
+      "dur_s": 3.89
+    },
+    {
+      "file": "fake/el_0020_c_part_002.flac",
+      "label": 1,
+      "fake_prob": 0.0001,
+      "latency_ms": 1065.0,
+      "dur_s": 3.76
+    },
+    {
+      "file": "fake/el_0021_c_part_002.flac",
+      "label": 1,
+      "fake_prob": 0.0001,
+      "latency_ms": 1071.7,
+      "dur_s": 3.76
+    },
+    {
+      "file": "fake/el_0022_c_part_002.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1057.6,
+      "dur_s": 3.73
+    },
+    {
+      "file": "fake/el_0023_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 836.9,
+      "dur_s": 2.74
+    },
+    {
+      "file": "fake/el_0024_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 1003.7,
+      "dur_s": 3.03
+    },
+    {
+      "file": "fake/el_0025_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 421.2,
+      "dur_s": 3.75
+    },
+    {
+      "file": "fake/el_0026_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 819.5,
+      "dur_s": 7.13
+    },
+    {
+      "file": "fake/el_0027_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 351.5,
+      "dur_s": 2.77
+    },
+    {
+      "file": "fake/el_0028_part_001.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 349.5,
+      "dur_s": 2.9
+    },
+    {
+      "file": "fake/hg_0001_c_part_005.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 391.3,
+      "dur_s": 3.38
+    },
+    {
+      "file": "fake/hg_0002_c_part_006.flac",
+      "label": 1,
+      "fake_prob": 0.0,
+      "latency_ms": 431.9,
+      "dur_s": 3.66
+    }
+  ],
+  "notes": "Independent pilot benchmark on 60 balanced real/synthetic speech clips from garystafford/deepfake-audio-detection (CC-BY-4.0). Does not overlap known mo-thecreator training folder directly, though generator overlap is possible. Silence/non-speech must be gated by energy/speech checks."
+}

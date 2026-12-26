@@ -1,0 +1,124 @@
+{
+  "generated_at": "2026-12-26T22:48:03.720883+00:00",
+  "dataset": "garystafford/deepfake-audio-detection (CC-BY-4.0, 30 real + 30 fake)",
+  "models": [
+    {
+      "model_id": "MelodyMachine/Deepfake-audio-detection-V2",
+      "architecture": "Wav2Vec2ForSequenceClassification (wav2vec2-base)",
+      "license": "apache-2.0",
+      "parameter_count": 94569090,
+      "model_size_mb": 378.3,
+      "id2label": {
+        "0": "fake",
+        "1": "real"
+      },
+      "fake_index": 0,
+      "accuracy": 0.4667,
+      "precision": 0.25,
+      "recall": 0.0333,
+      "f1_score": 0.0588,
+      "roc_auc": 0.4628,
+      "equal_error_rate": 0.55,
+      "false_positive_rate": 0.1,
+      "false_negative_rate": 0.9667,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            27,
+            3
+          ],
+          [
+            29,
+            1
+          ]
+        ]
+      },
+      "avg_latency_ms": 731.5,
+      "load_time_s": 24.81
+    },
+    {
+      "model_id": "MattyB95/AST-ASVspoof2019-Synthetic-Voice-Detection",
+      "architecture": "ASTForAudioClassification",
+      "license": "mit",
+      "parameter_count": 86190338,
+      "model_size_mb": 344.8,
+      "id2label": {
+        "0": "Bonafide",
+        "1": "Spoof"
+      },
+      "fake_index": 1,
+      "accuracy": 0.5333,
+      "precision": 0.5172,
+      "recall": 1.0,
+      "f1_score": 0.6818,
+      "roc_auc": 0.64,
+      "equal_error_rate": 0.3667,
+      "false_positive_rate": 0.9333,
+      "false_negative_rate": 0.0,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            2,
+            28
+          ],
+          [
+            0,
+            30
+          ]
+        ]
+      },
+      "avg_latency_ms": 1560.3,
+      "load_time_s": 23.11,
+      "mean_real_score": 0.9302,
+      "mean_fake_score": 1.0
+    },
+    {
+      "model_id": "Hemgg/Deepfake-audio-detection",
+      "architecture": "Wav2Vec2ForSequenceClassification",
+      "license": "apache-2.0",
+      "parameter_count": 94569090,
+      "model_size_mb": 378.3,
+      "id2label": {
+        "0": "AIVoice",
+        "1": "HumanVoice"
+      },
+      "fake_index": 0,
+      "accuracy": 0.5,
+      "precision": 0.5,
+      "recall": 0.6333,
+      "f1_score": 0.5588,
+      "roc_auc": 0.5167,
+      "equal_error_rate": 0.5,
+      "false_positive_rate": 0.6333,
+      "false_negative_rate": 0.3667,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            11,
+            19
+          ],
+          [
+            11,
+            19
+          ]
+        ]
+      },
+      "avg_latency_ms": 658.7,
+      "load_time_s": 21.48,
+      "mean_real_score": 0.5808,
+      "mean_fake_score": 0.5994
+    }
+  ]
+}

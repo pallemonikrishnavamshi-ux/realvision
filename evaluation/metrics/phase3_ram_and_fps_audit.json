@@ -1,0 +1,55 @@
+{
+  "backend": "smogy",
+  "load_time_s": 4.0,
+  "rss_baseline_mb": 17.1,
+  "rss_after_ai_load_mb": 462.1,
+  "peak_after_ai_load_mb": 466.6,
+  "fps_comparison": {
+    "1_fps": {
+      "frames": 13,
+      "total_time_s": 6.78,
+      "avg_ms_per_frame": 521.5,
+      "flagged_duration_s": 6.0,
+      "inconclusive_duration_s": 0,
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 6.0,
+          "cat": "ai_generated"
+        },
+        {
+          "start": 6.0,
+          "end": 12.53,
+          "cat": "no_anomaly"
+        }
+      ],
+      "rss_mb": 883.2,
+      "peak_rss_mb": 887.8
+    },
+    "2_fps": {
+      "frames": 26,
+      "total_time_s": 11.9,
+      "avg_ms_per_frame": 457.7,
+      "flagged_duration_s": 6.0,
+      "inconclusive_duration_s": 0,
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 6.0,
+          "cat": "ai_generated"
+        },
+        {
+          "start": 6.0,
+          "end": 12.53,
+          "cat": "no_anomaly"
+        }
+      ],
+      "rss_mb": 905.2,
+      "peak_rss_mb": 961.3
+    }
+  },
+  "deepfake_loaded": true,
+  "deepfake_load_time_s": 1.86,
+  "rss_with_ai_and_df_mb": 967.2,
+  "peak_process_rss_mb": 1034.7
+}

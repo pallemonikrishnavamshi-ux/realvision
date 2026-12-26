@@ -82,6 +82,9 @@ def health_check() -> Dict[str, Any]:
             "max_video_duration_seconds": settings.max_video_duration_seconds,
             "video_sample_fps": settings.video_sample_fps,
             "max_concurrent_video_jobs": settings.max_concurrent_video_jobs,
+            "audio_enabled": settings.audio_enabled,
+            "max_audio_size_mb": settings.max_audio_size_mb,
+            "max_audio_duration_seconds": settings.max_audio_duration_seconds,
         },
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
@@ -107,11 +110,29 @@ def get_model_performance() -> Dict[str, Any]:
     metrics_dir = Path(settings.eval_metrics_dir)
     models_info = model_registry.get_models_info()
 
+    audio_artifact = metrics_dir / "audio_model_comparison.json"
+    audio_eval = None
+    if audio_artifact.exists():
+        try:
+            audio_eval = json.loads(audio_artifact.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Failed to read audio evaluation artifact: %s", exc)
+
+    ram_artifact = metrics_dir / "phase3_ram_and_fps_audit.json"
+    ram_audit = None
+    if ram_artifact.exists():
+        try:
+            ram_audit = json.loads(ram_artifact.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Failed to read RAM audit artifact: %s", exc)
+
     artifact_path = metrics_dir / "latest_evaluation.json"
     if artifact_path.exists():
         try:
             data = json.loads(artifact_path.read_text(encoding="utf-8"))
             data["live_models"] = models_info
+            data["audio_evaluation"] = audio_eval
+            data["ram_audit"] = ram_audit
             return data
         except Exception as exc:
             logger.warning("Failed to read evaluation artifact: %s", exc)
@@ -122,6 +143,8 @@ def get_model_performance() -> Dict[str, Any]:
         "dataset": None,
         "models": [],
         "live_models": models_info,
+        "audio_evaluation": audio_eval,
+        "ram_audit": ram_audit,
         "notes": (
             "No held-out evaluation artifact found yet. Run `python evaluation/scripts/evaluate_models.py` "
             "to generate genuine accuracy, precision, recall, F1, ROC-AUC, and confusion matrix measurements."

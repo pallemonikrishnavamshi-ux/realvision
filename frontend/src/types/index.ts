@@ -201,6 +201,21 @@ export interface EvaluatedModelMetrics {
   notes?: string;
 }
 
+export interface AudioEvaluatedModel {
+  model_id: string;
+  architecture: string;
+  license: string;
+  parameter_count: number;
+  model_size_mb: number;
+  accuracy: number;
+  precision: number;
+  recall: number;
+  f1_score: number;
+  roc_auc: number;
+  equal_error_rate: number;
+  avg_latency_ms: number;
+}
+
 export interface ModelPerformancePayload {
   evaluated: boolean;
   generated_at: string | null;
@@ -215,6 +230,20 @@ export interface ModelPerformancePayload {
   } | null;
   models: EvaluatedModelMetrics[];
   live_models: LiveModelInfo[];
+  audio_evaluation?: {
+    generated_at: string;
+    dataset: string;
+    models: AudioEvaluatedModel[];
+  } | null;
+  ram_audit?: {
+    backend: string;
+    rss_after_ai_load_mb: number;
+    peak_process_rss_mb: number;
+    fps_comparison?: Record<
+      string,
+      { frames: number; total_time_s: number; avg_ms_per_frame: number; flagged_duration_s: number; peak_rss_mb: number }
+    >;
+  } | null;
   notes?: string;
 }
 

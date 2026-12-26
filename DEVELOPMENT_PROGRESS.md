@@ -56,3 +56,31 @@
 - `video_tst_on_AR.mp4` runs in **`4.81s` CPU** (`484.7 MB` peak Python alloc); `OpenART_Shortfilm_1.mov` flags **`38/51 (74.5%)`** in **`13.6s` CPU** (`13×` faster than V3's `179.2s`!).
 - Removed stale hardcoded `"ViT 50/50 ensemble"` label from `analysis_service.py`, PDF reports, and UI tabs.
 - `pytest` **7/7 PASS** (`5.77s`), frontend build **PASS** (`3.31s`).
+
+
+---
+
+## v4.1 Master Enhancement Update (2026-12-27)
+
+### Completed Enhancements (Committed: `5df1221`, `db307f2` + Phase 5)
+1. **Saved History Blank-Page Fix (`5df1221`):**
+   - Root cause: `durationBreakdown = useMemo(...)` placed after early returns in `AnalysisPage.tsx` (React Rules of Hooks violation).
+   - Fixed by moving all hooks before conditional returns, adding `ErrorBoundary.tsx` with route-key auto-reset, safe null/type guards, and missing-media fallbacks.
+2. **Separate Categorized Collapsible Sidebar (`db307f2`):**
+   - Separate **Image Analyses**, **Video Analyses**, and Audio-ready **Audio Analyses** categories with `localStorage` persistence, expand/collapse, Show more/less, media filter chips, search, and per-item hover actions (Re-analyze, PDF, Rename, Delete).
+3. **Duplicate-Name Management (`db307f2`):**
+   - Non-destructive SQLite/PostgreSQL migration adding `normalized_title` with unique constraint per workspace (`uq_analysis_ws_norm_title`), preserving legacy duplicates in `metadata_json.original_title`.
+   - `GET /api/analyses/check-title`, dynamic suggestions (`College Test (2)`, `College Test (3)`, `College Test - Video`), HTTP `409 DUPLICATE_TITLE`, and `DuplicateNameModal.tsx`.
+4. **Re-Analysis & Revision History (`db307f2`):**
+   - `POST /api/analyses/{id}/reanalyze` & `GET /api/analyses/{id}/revisions` with `parent_analysis_id`, `root_analysis_id`, `revision_number`, duplicate in-flight guard, missing-media 404 check, before/after comparison panel, and revision metadata in PDF reports.
+5. **Phase 3 — Image/Video & True OS Process RSS Audit:**
+   - Artifact: `evaluation/metrics/phase3_ram_and_fps_audit.json` (Win32 `GetProcessMemoryInfo`).
+   - Baseline RSS: `17.1 MB` · After SMOGY V4 load: `462.1 MB` (`466.6 MB` peak) · Peak OS RSS (SMOGY + EfficientNet-B4): **`1,034.7 MB`** → Render Free Tier (512 MB) is **insufficient**; **2 GB RAM (`standard`)** required.
+   - `1 FPS` (`6.78s`, `887.8 MB` peak, `6.0s` flagged) vs `2 FPS` (`11.9s`, `961.3 MB` peak, `6.0s` flagged) on `video_tst_on_AR.mp4`: retained **SMOGY V4 + 1 FPS**.
+6. **Phase 4 — Audio Deepfake Detection Feasibility (Blocked — Not Integrated):**
+   - Artifacts: `evaluation/metrics/audio_pilot_evaluation.json`, `evaluation/metrics/audio_model_comparison.json`.
+   - Dataset: `garystafford/deepfake-audio-detection` (CC-BY-4.0, balanced 60-clip pilot: 30 real YouTube + 30 synthetic ElevenLabs).
+   - `MelodyMachine/Deepfake-audio-detection-V2` (Apache-2.0, `94.57M`, `378.3 MB`, verified `id2label={0:'fake',1:'real'}`): **46.7% acc**, 3.3% rec, 0.4628 AUC, 55.0% EER, 731.5 ms CPU.
+   - `MattyB95/AST-ASVspoof2019-Synthetic-Voice-Detection` (MIT, `86.19M`, `344.8 MB`, `{0:'Bonafide',1:'Spoof'}`): **53.3% acc**, 100.0% rec, 0.6400 AUC, 36.7% EER, 1,560.3 ms CPU (flagged 28/30 compressed real clips).
+   - `Hemgg/Deepfake-audio-detection` (Apache-2.0, `94.57M`, `378.3 MB`, `{0:'AIVoice',1:'HumanVoice'}`): **50.0% acc**, 63.3% rec, 0.5167 AUC, 50.0% EER, 658.7 ms CPU.
+   - Decision: Kept `audio_enabled=False` in production per non-negotiable reliability rules. Comparison table surfaced transparently on the Model Performance page.

@@ -48,3 +48,11 @@
 - Added validation-fit **Platt logistic calibration** (`backend/app/ml/calibration.json`) + explicit **high model disagreement warning** (`gap ≥ 50 pp`) + stricter multi-region flagging (`≥2` tiles or peak `≥0.62`).
 - Re-verified: `krishnabrid.jpeg` → `30.36%` **`No Strong Anomaly Detected`** (`0` flagged regions); `checking.png` → `42.18%` global inconclusive + **`6/6` regional flagged** (`Potential Localized Manipulation`); `20K Faces` → **`90.0%` acc / `6.7%` FPR**.
 - `pytest` **7/7 PASS**, frontend build **PASS** (`73.33 kB` gzip JS).
+
+## Phase 9 — v4.0 SMOGY Production Switch & Exact Video Cut Localization (COMPLETED)
+- Frame-by-frame audit on `video_tst_on_AR.mp4` (`sha256: 333debe28230a955…`) proved `dima806` fired `95–99.6%` false positives on real theater footage (`t=6–12s`), whereas **`SMOGY Swin-Base` full-frame** nailed **`100.0%` on `0.00–6.00s` (AI portal)** and **`0.0%` on `6.00–10.00s, 12.00s` (real footage)**!
+- Switched default backend to `AI_GEN_BACKEND=smogy` (`Smogy/SMOGY-Ai-images-detector`, **`CC-BY-NC-4.0`**, non-commercial/research) with genuine `generate_swin_attribution` (`swin.layernorm`), keeping `AI_GEN_BACKEND=vit_ensemble` for instant rollback.
+- Raised `video_scene_change_threshold` from `28.0 → 50.0` (fixing 9 false scene splits → **3 exact cuts `[0.0, 3.0, 6.0]`**).
+- `video_tst_on_AR.mp4` runs in **`4.81s` CPU** (`484.7 MB` peak Python alloc); `OpenART_Shortfilm_1.mov` flags **`38/51 (74.5%)`** in **`13.6s` CPU** (`13×` faster than V3's `179.2s`!).
+- Removed stale hardcoded `"ViT 50/50 ensemble"` label from `analysis_service.py`, PDF reports, and UI tabs.
+- `pytest` **7/7 PASS** (`5.77s`), frontend build **PASS** (`3.31s`).

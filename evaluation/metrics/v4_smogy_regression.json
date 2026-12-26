@@ -1,0 +1,40 @@
+{
+  "backend": "smogy",
+  "model_id": "Smogy/SMOGY-Ai-images-detector",
+  "scene_threshold": 50.0,
+  "video_elapsed_s": 4.81,
+  "peak_python_alloc_mb": 484.7,
+  "scenes": [
+    0.0,
+    3.0,
+    6.0
+  ],
+  "segments": [
+    {
+      "start_time_s": 0.0,
+      "end_time_s": 6.0,
+      "category": "ai_generated",
+      "frame_count": 6,
+      "avg_ai_score": 1.0,
+      "avg_deepfake_score": null,
+      "max_score": 1.0,
+      "representative_timestamp_s": 0.0,
+      "representative_frame_key": null,
+      "representative_heatmap_key": null,
+      "notes": "Sampled frame(s) flagged as potentially AI-generated. Approximate interval derived from 6 sampled frame(s); unsampled intermediate frames were not evaluated."
+    },
+    {
+      "start_time_s": 6.0,
+      "end_time_s": 12.53,
+      "category": "no_anomaly",
+      "frame_count": 7,
+      "avg_ai_score": 0.0561,
+      "avg_deepfake_score": null,
+      "max_score": 0.3926,
+      "representative_timestamp_s": 11.0,
+      "representative_frame_key": null,
+      "representative_heatmap_key": null,
+      "notes": "No strong anomaly detected in sampled frames. Approximate interval derived from 7 sampled frame(s); unsampled intermediate frames were not evaluated."
+    }
+  ]
+}

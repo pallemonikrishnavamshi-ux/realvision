@@ -122,3 +122,26 @@ Artifacts: [smogy_3model_benchmark.json](evaluation/metrics/smogy_3model_benchma
 - **`krishnabrid.jpeg`** (`4246a6fdceae…`, authentic motorcycle selfie): `44.71% Inconclusive` → **`30.36%` `No Strong Anomaly Detected Within Analyzed Scope`** (regional peak `33.31%`, `0` flagged, high disagreement caution `89.4 pp`).
 - **`checking.png`** (`46e67a70e6a6…`, AI X/Twitter screenshot): global `42.18%` (`inconclusive`, high disagreement caution `93.9 pp`, `SMOGY` missed it at `1.36%` raw), regional **`6/6` flagged (peak `r1c2` `68.47%`)** → **`Potential Localized Manipulation / Regional Anomaly`**.
 - **`test_2.jpeg`**: previously verified in v2 (`Potential Localized Manipulation / Regional Anomaly`); file no longer present in local storage during v3 run.
+
+---
+
+## 8. v4.0 Production Upgrade — `SMOGY Swin-Base` Full-Frame & Video Localization
+
+Artifacts: [video_ar_full_comparison.json](evaluation/metrics/video_ar_full_comparison.json) and [v4_smogy_regression.json](evaluation/metrics/v4_smogy_regression.json).
+
+| Case | `dima806` (RAW) | `V3 Cal. Ensemble` | **`v4.0 SMOGY Swin-Base` (Full-Frame)** |
+|---|---|---|---|
+| **`video_tst_on_AR.mp4`** (`t=0–5s`, Gemini AI portal) | `79.4–98.5%` | `42.6–82.2%` | **`100.0%` × 6 (`0.00s–6.00s`)** |
+| **`video_tst_on_AR.mp4`** (`t=6–12s`, real theater phone cam) | `94.9–99.6%` (FP!) | `50.1–65.0%` (FP!) | **`0.0%` × 6 (`avg 5.6%`, `6.00s–12.53s`)** |
+| **`video_tst_on_AR.mp4`** Scenes (`HSV` threshold) | `9` (`@28`) | `9` (`@28`) | **`3` exact cuts (`[0.0, 3.0, 6.0]` @ `50.0`)** |
+| **`OpenART_Shortfilm_1.mov`** (`51` frames) | — | `26/51` flagged, `179.2s` CPU | **`38/51` (`74.5%`), avg `75.1%`, `13.6s` CPU** |
+| **`gemini_generated_video_82d3ff7e.mp4`** (`10` frames) | `49.8–95.7%` | `3/10` flagged | **`5/10` flagged (peak `100.0%`)** |
+| **`krishnabrid.jpeg`** (real selfie) | `89.4%` (FP!) | `30.4%` (disagree!) | **`0.00%`** (`298 ms`) |
+| **`traffic_image_1.jpg`** (real traffic) | `68.3%` (FP!) | `10.4%` (disagree!) | **`0.03%`** (`348 ms`) |
+| **`test-city.png`** (hand-coded flat SVG/PNG) | `98.0%` (FP!) | `53.4%` (`Inconclusive`) | **`0.00%`** |
+| **`checking.png`** (AI X/Twitter UI screenshot) | `94.0%` | `42.2%` (`6/6` regional) | `1.36%` *(known UI-screenshot limitation)* |
+
+- `video_tst_on_AR.mp4` live runtime: **`4.81s` total CPU** (`13` frames), **`484.7 MB`** peak Python heap.
+- `pytest backend/tests -v`: **7 passed in 5.77s**.
+- Frontend build (`npm run build`): **PASS** (`3.31s`, `73.34 kB` gzip JS).
+- Instant rollback preserved via `AI_GEN_BACKEND=vit_ensemble`.

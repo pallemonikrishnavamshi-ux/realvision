@@ -200,3 +200,71 @@ def generate_vit_patch_gradcam(
     )
     hm_bytes, ov_bytes = _render_heatmap_and_overlay(full_rgb, canvas, alpha=alpha)
     return hm_bytes, ov_bytes, canvas
+
+
+def generate_swin_attribution(
+    model: nn.Module,
+    pixel_values: torch.Tensor,
+    target_class: int,
+    original_image: Image.Image,
+    alpha: float = 0.45,
+) -> Tuple[bytes, bytes, np.ndarray]:
+    """
+    Computes genuine gradient-weighted spatial token attribution on a Hugging Face
+    SwinForImageClassification model (hooking `swin.layernorm`, reshaped to the
+    final 7x7 stage grid and upsampled smoothly onto the full original image).
+    """
+    captured = {}
+
+    def _fwd_hook(_module, _inp, out):
+        hidden = out[0] if isinstance(out, tuple) else getattr(out, "last_hidden_state", out)
+        if hidden is not None and hidden.requires_grad:
+            hidden.retain_grad()
+            captured["hidden"] = hidden
+
+    target_mod = getattr(getattr(model, "swin", None), "layernorm", None)
+    if target_mod is None:
+        raise ValueError("Swin model does not expose `swin.layernorm` for attribution.")
+
+    handle = target_mod.register_forward_hook(_fwd_hook)
+    try:
+        model.zero_grad(set_to_none=True)
+        inp = pixel_values.clone().detach().requires_grad_(True)
+        outputs = model(pixel_values=inp)
+        score = outputs.logits[0, target_class]
+        score.backward()
+
+        hidden = captured.get("hidden")
+        if hidden is None or hidden.grad is None:
+            raise RuntimeError("Failed to capture Swin gradients.")
+
+        act = hidden[0].detach()       # (N_tokens, C)
+        grad = hidden.grad[0].detach()  # (N_tokens, C)
+        # Handle both (H, W, C) and (H*W, C) layouts across transformers versions
+        if act.ndim == 3:
+            weights = grad.mean(dim=(0, 1), keepdim=True)
+            cam = torch.relu((act * weights).sum(dim=-1)).cpu().numpy()
+        else:
+            side = int(round(act.shape[0] ** 0.5))
+            weights = grad.mean(dim=0, keepdim=True)
+            cam = torch.relu((act * weights).sum(dim=1)).reshape(side, side).cpu().numpy()
+
+        cam = cv2.GaussianBlur(cam.astype(np.float32), (3, 3), 0)
+        cmin, cmax = float(cam.min()), float(cam.max())
+        if cmax - cmin > 1e-8:
+            cam_01 = (cam - cmin) / (cmax - cmin)
+        else:
+            mag = (act * grad).abs().mean(dim=-1).cpu().numpy()
+            if mag.ndim == 1:
+                s = int(round(mag.shape[0] ** 0.5))
+                mag = mag.reshape(s, s)
+            mag = cv2.GaussianBlur(mag.astype(np.float32), (3, 3), 0)
+            mmin, mmax = float(mag.min()), float(mag.max())
+            cam_01 = (mag - mmin) / (mmax - mmin + 1e-8)
+    finally:
+        handle.remove()
+        model.zero_grad(set_to_none=True)
+
+    full_rgb = np.asarray(original_image.convert("RGB"))
+    hm_bytes, ov_bytes = _render_heatmap_and_overlay(full_rgb, cam_01, alpha=alpha)
+    return hm_bytes, ov_bytes, cam_01

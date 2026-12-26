@@ -1,6 +1,6 @@
 {
   "evaluated": true,
-  "generated_at": "2026-12-26T16:54:42.388878+00:00",
+  "generated_at": "2026-12-26T18:00:10.398553+00:00",
   "dataset": {
     "name": "Hemg/AI-Generated-vs-Real-Images-Datasets",
     "source": "https://huggingface.co/datasets/Hemg/AI-Generated-vs-Real-Images-Datasets",
@@ -11,7 +11,7 @@
       "real": 30,
       "ai_fake": 30
     },
-    "notes": "Includes SMOGY Swin-Base comparison and Platt-calibrated CF+dima806 ensemble (fit strictly on disjoint val n=100, evaluated on held-out n=120, CIFAKE n=60, and 20K Faces n=60). Disclosure: dima806 has likely training-data overlap with CIFAKE/Hemg; cross-dataset 20K Faces (n=60) provides a stricter OOD check (Platt ensemble 90.0% acc / 6.7% FPR)."
+    "notes": "Active v4.0 production AI-generated detector: Smogy/SMOGY-Ai-images-detector (CC-BY-NC-4.0, non-commercial/research). Selected after real-world video & camera-photo evaluation: 0.00s-6.00s exact cut on video_tst_on_AR.mp4 (4.81s CPU), 38/51 (74.5%) on OpenART_Shortfilm_1.mov (13.6s CPU), 0.0% on real camera selfies/traffic. Rollback available via AI_GEN_BACKEND=vit_ensemble. Note: SMOGY is weaker on synthetic UI screenshots (checking.png 1.36%) and 32x32 CIFAKE raw."
   },
   "models": [
     {
@@ -21,7 +21,7 @@
       "architecture": "Platt-calibrated 50/50 ViT-Small (384px) + ViT-Base (224px)",
       "parameter_count": 107612163,
       "model_size_mb": 410.55,
-      "selected": true,
+      "selected": false,
       "dataset_name": "Hemg/AI-Generated-vs-Real (held-out, n=120)",
       "sample_count": 120,
       "class_distribution": {
@@ -58,12 +58,12 @@
     },
     {
       "model_id": "Smogy/SMOGY-Ai-images-detector",
-      "display_name": "SMOGY Swin-Base (Benchmark)",
+      "display_name": "SMOGY Swin-Base (Selected v4.0)",
       "task": "ai_generated",
       "architecture": "SwinForImageClassification (swin-base-224, CC-BY-NC-4.0)",
       "parameter_count": 86745274,
       "model_size_mb": 331.4,
-      "selected": false,
+      "selected": true,
       "dataset_name": "Hemg/AI-Generated-vs-Real (held-out, n=120)",
       "sample_count": 120,
       "class_distribution": {

@@ -15,7 +15,11 @@ from torchvision import transforms
 
 from app.core.config import get_settings
 from app.ml.face_detector import FaceDetector
-from app.ml.gradcam import generate_efficientnet_gradcam, generate_vit_patch_gradcam
+from app.ml.gradcam import (
+    generate_efficientnet_gradcam,
+    generate_swin_attribution,
+    generate_vit_patch_gradcam,
+)
 from app.ml.regional import (
     build_aspect_preserving_crops,
     build_overlapping_tiles,
@@ -95,7 +99,29 @@ class ModelRegistry:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._calibration = _load_calibration()
 
-        # Primary AI-generated detector: CommunityForensics ViT-Small
+        # Active SMOGY Swin-Base detector (default v4.0 backend — validated best on real-world videos & photos)
+        self._sm_model = None
+        self._sm_processor = None
+        self._sm_fake_idx = 0
+        self._sm_meta: Dict[str, Any] = {
+            "id": self.settings.smogy_model_id,
+            "task": "ai_generated",
+            "display_name": "SMOGY AI Images Detector (Swin-Base)",
+            "architecture": "SwinForImageClassification (swin-base-224)",
+            "version": "v4.0-smogy",
+            "license": "CC-BY-NC-4.0 (non-commercial / research)",
+            "input_resolution": "224x224 full-frame (BICUBIC)",
+            "normalization": "ImageNet mean/std",
+            "output_activation": "softmax ([0: artificial, 1: human])",
+            "explainability": "Swin gradient-weighted spatial token attribution",
+            "training_data_summary": "50k+ real/AI paired images (fine-tuned from Organika/sdxl-detector)",
+            "loaded": False,
+            "parameter_count": None,
+            "load_time_s": None,
+            "error": None,
+        }
+
+        # Rollback primary AI-generated detector: CommunityForensics ViT-Small
         self._ai_model = None
         self._ai_meta: Dict[str, Any] = {
             "id": self.settings.ai_gen_model_id,
@@ -158,6 +184,64 @@ class ModelRegistry:
         }
 
         self._face_detector = FaceDetector(weights_dir=self.cache_dir / "face_detector")
+
+    def load_smogy_model(self) -> bool:
+        if not self.settings.enable_ai_gen_model:
+            self._sm_meta["error"] = "Disabled via ENABLE_AI_GEN_MODEL=false"
+            return False
+        with self._lock:
+            if self._sm_model is not None and self._sm_processor is not None:
+                return True
+            t0 = time.perf_counter()
+            try:
+                from transformers import AutoImageProcessor, AutoModelForImageClassification
+
+                logger.info("Loading SMOGY Swin-Base detector: %s", self.settings.smogy_model_id)
+                proc = AutoImageProcessor.from_pretrained(
+                    self.settings.smogy_model_id,
+                    cache_dir=str(self.cache_dir),
+                )
+                model = AutoModelForImageClassification.from_pretrained(
+                    self.settings.smogy_model_id,
+                    cache_dir=str(self.cache_dir),
+                )
+                model.to(self.device)
+                model.eval()
+                id2l = model.config.id2label or {}
+                for k, v in id2l.items():
+                    if any(tok in str(v).lower() for tok in ("artificial", "fake", "ai", "synth")):
+                        self._sm_fake_idx = int(k)
+                        break
+                self._sm_model = model
+                self._sm_processor = proc
+                self._sm_meta["loaded"] = True
+                self._sm_meta["parameter_count"] = _count_parameters(model)
+                self._sm_meta["load_time_s"] = round(time.perf_counter() - t0, 3)
+                self._sm_meta["error"] = None
+                logger.info(
+                    "Loaded %s (%d params, fake_idx=%d) in %.2fs",
+                    self._sm_meta["display_name"],
+                    self._sm_meta["parameter_count"],
+                    self._sm_fake_idx,
+                    self._sm_meta["load_time_s"],
+                )
+                return True
+            except Exception as exc:
+                self._sm_meta["loaded"] = False
+                self._sm_meta["error"] = str(exc)
+                logger.exception("Failed to load SMOGY model: %s", exc)
+                return False
+
+    def _score_smogy_single(self, image: Image.Image) -> Tuple[float, float, torch.Tensor]:
+        rgb = image.convert("RGB")
+        inp = self._sm_processor(images=rgb, return_tensors="pt")
+        pv = inp["pixel_values"].to(self.device)
+        with torch.no_grad():
+            logits = self._sm_model(pixel_values=pv).logits[0]
+            probs = torch.softmax(logits, dim=0)
+            logit_diff = float((logits[self._sm_fake_idx] - logits[1 - self._sm_fake_idx]).item())
+            fake_prob = float(probs[self._sm_fake_idx].item())
+        return logit_diff, fake_prob, pv
 
     def load_ai_gen_model(self) -> bool:
         if not self.settings.enable_ai_gen_model:
@@ -293,6 +377,23 @@ class ModelRegistry:
         return _sigmoid(float(params["coef"]) * logit_val + float(params["intercept"]))
 
     def get_models_info(self) -> List[Dict[str, Any]]:
+        if self.settings.ai_gen_backend.lower() == "smogy":
+            return [
+                {
+                    **self._sm_meta,
+                    "device": str(self.device),
+                    "threshold": self.settings.ai_gen_threshold,
+                    "enabled": self.settings.enable_ai_gen_model,
+                    "active_backend": "smogy",
+                },
+                {
+                    **self._df_meta,
+                    "device": str(self.device),
+                    "threshold": self.settings.deepfake_threshold,
+                    "enabled": self.settings.enable_deepfake_model,
+                    "face_detector": self._face_detector.backend,
+                },
+            ]
         items = [
             {
                 **self._ai_meta,
@@ -320,18 +421,21 @@ class ModelRegistry:
         return items
 
     def get_health_status(self) -> Dict[str, Any]:
+        is_smogy = self.settings.ai_gen_backend.lower() == "smogy"
         return {
             "device": str(self.device),
+            "active_ai_backend": self.settings.ai_gen_backend,
             "ai_generated_detector": {
-                "id": self._ai_meta["id"],
+                "id": self._sm_meta["id"] if is_smogy else self._ai_meta["id"],
+                "display_name": self._sm_meta["display_name"] if is_smogy else self._ai_meta["display_name"],
                 "enabled": self.settings.enable_ai_gen_model,
-                "loaded": self._ai_meta["loaded"],
-                "parameter_count": self._ai_meta["parameter_count"],
-                "error": self._ai_meta["error"],
+                "loaded": self._sm_meta["loaded"] if is_smogy else self._ai_meta["loaded"],
+                "parameter_count": self._sm_meta["parameter_count"] if is_smogy else self._ai_meta["parameter_count"],
+                "error": self._sm_meta["error"] if is_smogy else self._ai_meta["error"],
             },
             "ai_ensemble_secondary": {
                 "id": self._ai2_meta["id"],
-                "enabled": self.settings.enable_ensemble_secondary,
+                "enabled": (not is_smogy) and self.settings.enable_ensemble_secondary,
                 "loaded": self._ai2_meta["loaded"],
                 "parameter_count": self._ai2_meta["parameter_count"],
                 "error": self._ai2_meta["error"],
@@ -357,6 +461,78 @@ class ModelRegistry:
         with_heatmap: bool = True,
         use_aspect_crops: bool = False,
     ) -> Tuple[Dict[str, Any], Optional[bytes], Optional[bytes]]:
+        # Primary v4.0 SMOGY Swin-Base path (full-frame verified superior on real-world photos & video)
+        if self.settings.ai_gen_backend.lower() == "smogy":
+            if not self.load_smogy_model():
+                return (
+                    {
+                        "task": "ai_generated",
+                        "model_name": self._sm_meta["display_name"],
+                        "model_version": self._sm_meta["version"],
+                        "status": "unavailable",
+                        "prediction": None,
+                        "confidence": None,
+                        "threshold": self.settings.ai_gen_threshold,
+                        "inference_duration_ms": None,
+                        "result_data": {"error": self._sm_meta["error"], "model_id": self._sm_meta["id"]},
+                    },
+                    None,
+                    None,
+                )
+            t0 = time.perf_counter()
+            with self._lock:
+                logit_diff, fake_prob, pv = self._score_smogy_single(image)
+                real_prob = 1.0 - fake_prob
+                duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                thr = self.settings.ai_gen_threshold
+                margin = self.settings.inconclusive_margin
+
+                if abs(fake_prob - thr) <= margin:
+                    prediction = "inconclusive"
+                elif fake_prob > thr:
+                    prediction = "potential_ai_generated"
+                else:
+                    prediction = "no_anomaly_detected"
+
+                hm_bytes: Optional[bytes] = None
+                ov_bytes: Optional[bytes] = None
+                heatmap_method = None
+                if with_heatmap:
+                    try:
+                        target_cls = self._sm_fake_idx if fake_prob >= thr else (1 - self._sm_fake_idx)
+                        hm_bytes, ov_bytes, _ = generate_swin_attribution(
+                            self._sm_model, pv, target_class=target_cls, original_image=image
+                        )
+                        heatmap_method = "swin_gradient_weighted_spatial_attribution"
+                    except Exception as exc:
+                        logger.warning("Swin attribution failed: %s", exc)
+
+            result = {
+                "task": "ai_generated",
+                "model_name": self._sm_meta["display_name"],
+                "model_version": self._sm_meta["version"],
+                "status": "completed",
+                "prediction": prediction,
+                "confidence": round(max(fake_prob, real_prob), 4),
+                "threshold": thr,
+                "inference_duration_ms": duration_ms,
+                "result_data": {
+                    "model_id": self._sm_meta["id"],
+                    "license": self._sm_meta["license"],
+                    "ensemble_used": False,
+                    "calibrated": False,
+                    "architecture": self._sm_meta["architecture"],
+                    "parameter_count": self._sm_meta["parameter_count"],
+                    "fake_class_index": self._sm_fake_idx,
+                    "raw_logit": round(logit_diff, 5),
+                    "fake_probability": round(fake_prob, 5),
+                    "real_probability": round(real_prob, 5),
+                    "heatmap_method": heatmap_method,
+                },
+            }
+            return result, hm_bytes, ov_bytes
+
+        # Rollback path: v3.0 Platt-calibrated CF + dima806 ViT ensemble
         if not self.load_ai_gen_model():
             return (
                 {
@@ -499,19 +675,27 @@ class ModelRegistry:
     ) -> Tuple[Optional[bytes], Dict[str, Any]]:
         """
         Runs multi-scale overlapping tile scoring + optional SSDLite person/upper-body
-        crop scoring using the Platt-calibrated AI-generated detector ensemble.
+        crop scoring using the active AI-generated detector (SMOGY or rollback ensemble).
         Clearly separates regional detector scores from Grad-CAM attribution.
         """
-        if not self.settings.enable_regional_analysis or not self.load_ai_gen_model():
+        is_smogy = self.settings.ai_gen_backend.lower() == "smogy"
+        if not self.settings.enable_regional_analysis:
+            return None, {"enabled": False, "regions": [], "persons": []}
+        if is_smogy and not self.load_smogy_model():
+            return None, {"enabled": False, "regions": [], "persons": []}
+        if (not is_smogy) and not self.load_ai_gen_model():
             return None, {"enabled": False, "regions": [], "persons": []}
 
         t0 = time.perf_counter()
-        use_secondary = self.load_secondary_ai_model()
-        use_cal = self._calibration is not None
+        use_secondary = (not is_smogy) and self.load_secondary_ai_model()
+        use_cal = (not is_smogy) and (self._calibration is not None)
         regions: List[Dict[str, Any]] = []
         persons_report: List[Dict[str, Any]] = []
 
         def _score_crop(crop_img: Image.Image) -> Tuple[float, float, Optional[float]]:
+            if is_smogy:
+                _, p_sm, _ = self._score_smogy_single(crop_img)
+                return p_sm, p_sm, None
             l_cf, p_cf, _ = self._score_cf_single(crop_img)
             c_cf = self._platt_prob("cf", l_cf, p_cf)
             p_dm = None

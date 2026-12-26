@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     model_weights_path: str = str(BASE_DIR / "data" / "models_cache")
     model_device: str = "cpu"
     enable_ai_gen_model: bool = True
+    # Production backend: "smogy" (default, validated best on real-world photos & video)
+    # or "vit_ensemble" (rollback to v3.0 Platt-calibrated CF + dima806)
+    ai_gen_backend: str = "smogy"
+    smogy_model_id: str = "Smogy/SMOGY-Ai-images-detector"
     enable_ensemble_secondary: bool = True
     enable_deepfake_model: bool = True
     enable_regional_analysis: bool = True
@@ -45,13 +49,12 @@ class Settings(BaseSettings):
     ai_gen_model_id: str = "buildborderless/CommunityForensics-DeepfakeDet-ViT"
     ai_gen_secondary_model_id: str = "dima806/ai_vs_real_image_detection"
     deepfake_model_id: str = "Fealtyy/deepfake-detector-efficientnet-b4"
-    # Validation-selected thresholds (see evaluation/metrics/threshold_sweep_v2.json)
-    ai_gen_threshold: float = 0.45
+    ai_gen_threshold: float = 0.50
     ai_gen_cf_only_threshold: float = 0.50
     deepfake_threshold: float = 0.50
-    inconclusive_margin: float = 0.07
+    inconclusive_margin: float = 0.08
     regional_max_tiles: int = 6
-    regional_score_threshold: float = 0.45
+    regional_score_threshold: float = 0.50
     inference_preload_on_startup: bool = False
 
     # Upload & Video Limits
@@ -59,8 +62,8 @@ class Settings(BaseSettings):
     max_video_size_mb: int = 25
     max_video_duration_seconds: int = 60
     video_sample_fps: float = 1.0
-    video_use_aspect_crops: bool = True
-    video_scene_change_threshold: float = 28.0
+    video_use_aspect_crops: bool = False
+    video_scene_change_threshold: float = 50.0
     max_concurrent_video_jobs: int = 1
 
     # Storage

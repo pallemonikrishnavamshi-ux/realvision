@@ -492,7 +492,7 @@ export function AnalysisPage({
                           : 'bg-slate-200/70 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
-                      ViT Patch Attribution
+                      Model Attribution
                     </button>
                   )}
                   {hasFaceHm && (
@@ -565,8 +565,8 @@ export function AnalysisPage({
                           <th className="px-3 py-1.5">Region</th>
                           <th className="px-3 py-1.5">Type</th>
                           <th className="px-3 py-1.5">BBox [x1,y1,x2,y2]</th>
-                          <th className="px-3 py-1.5">Ensemble</th>
-                          <th className="px-3 py-1.5">CF / dima806</th>
+                          <th className="px-3 py-1.5">Detector Score</th>
+                          <th className="px-3 py-1.5">Breakdown</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -579,7 +579,9 @@ export function AnalysisPage({
                               {formatPercent(Number(reg.score ?? 0))}
                             </td>
                             <td className="px-3 py-1.5 tabular-nums text-slate-600 dark:text-slate-300">
-                              {formatPercent(Number(reg.cf_score ?? 0))} / {typeof reg.dima806_score === 'number' ? formatPercent(reg.dima806_score) : '—'}
+                              {typeof reg.dima806_score === 'number'
+                                ? `${formatPercent(Number(reg.cf_score ?? 0))} / ${formatPercent(reg.dima806_score)}`
+                                : `Active model (${formatPercent(Number(reg.cf_score ?? reg.score ?? 0))})`}
                             </td>
                           </tr>
                         ))}

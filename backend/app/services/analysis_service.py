@@ -698,7 +698,7 @@ def _run_video_job(
                 f"Faces detected in {faces_found_frames} of {total} sampled frame(s) (frontal + side-profile detection).",
             ],
             "why": [
-                f"Synthetic detector (ViT 50/50 ensemble) — peak frame score: {max(ai_scores) * 100:.1f}%, average: {np.mean(ai_scores) * 100:.1f}%." if ai_scores else "AI-generated detector did not produce frame scores.",
+                f"Synthetic detector ({ai_model_info['model_name'] if ai_model_info else 'AI detector'}) — peak frame score: {max(ai_scores) * 100:.1f}%, average: {np.mean(ai_scores) * 100:.1f}%." if ai_scores else "AI-generated detector did not produce frame scores.",
                 f"Facial deepfake detector (EfficientNet-B4) — peak frame score: {max(df_scores) * 100:.1f}%." if df_scores else "No usable human faces were detected in sampled frames.",
             ],
             "where": "Use the colour-coded timeline below and click any suspicious timestamp to seek the video player directly to that moment.",

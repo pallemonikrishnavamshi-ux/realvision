@@ -228,17 +228,20 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
                 Paragraph("Region", s_hdr),
                 Paragraph("Type", s_hdr),
                 Paragraph("BBox [x1,y1,x2,y2]", s_hdr),
-                Paragraph("Ensemble Score", s_hdr),
-                Paragraph("CF / dima806", s_hdr),
+                Paragraph("Detector Score", s_hdr),
+                Paragraph("Breakdown", s_hdr),
             ]]
             for reg in reg_ev.measurements["regions"]:
-                d8 = f"{reg['dima806_score']*100:.1f}%" if reg.get("dima806_score") is not None else "—"
+                if reg.get("dima806_score") is not None:
+                    bd = f"CF {reg['cf_score']*100:.1f}% / d8 {reg['dima806_score']*100:.1f}%"
+                else:
+                    bd = f"Active model ({reg['cf_score']*100:.1f}%)"
                 r_rows.append([
                     Paragraph(str(reg["label"]), s_cell),
                     Paragraph(str(reg["kind"]).replace("_", " "), s_cell),
                     Paragraph(str(reg["bbox"]), s_cell),
                     Paragraph(f"{reg['score']*100:.1f}%", s_cell),
-                    Paragraph(f"{reg['cf_score']*100:.1f}% / {d8}", s_cell),
+                    Paragraph(bd, s_cell),
                 ])
             rgt = Table(r_rows, colWidths=[3.2 * cm, 3.0 * cm, 4.4 * cm, 3.2 * cm, 4.0 * cm], repeatRows=1)
             rgt.setStyle(TableStyle([

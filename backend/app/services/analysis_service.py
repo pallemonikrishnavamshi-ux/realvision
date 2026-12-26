@@ -32,7 +32,18 @@ from app.schemas.analysis import (
     AnalysisResultDTO,
     AnalysisSummaryDTO,
     ForensicEvidenceDTO,
+    RevisionEntryDTO,
+    RevisionsResponseDTO,
     VideoSegmentDTO,
+)
+from app.services.naming import (
+    DUPLICATE_TITLE_MESSAGE,
+    clean_display_title,
+    get_existing_norm_titles,
+    next_auto_title,
+    next_revision_title,
+    normalize_title,
+    suggest_available_titles,
 )
 from app.services.storage import storage_service
 from app.video.pipeline import (
@@ -54,7 +65,34 @@ def _media_url(analysis_id: str, kind: str) -> str:
     return f"/api/analyses/{analysis_id}/media?asset={kind}"
 
 
-def to_summary_dto(session: AnalysisSession) -> AnalysisSummaryDTO:
+class DuplicateTitleError(Exception):
+    """Raised when a user explicitly submits a title that already exists in their workspace."""
+
+    def __init__(self, title: str, suggestions: List[str]):
+        super().__init__(DUPLICATE_TITLE_MESSAGE)
+        self.title = title
+        self.suggestions = suggestions
+
+
+def _compute_revision_count(db: Optional[Session], session: AnalysisSession) -> int:
+    root_id = session.root_analysis_id or session.id
+    if db is None:
+        return max(1, session.revision_number or 1)
+    try:
+        return max(
+            1,
+            db.query(AnalysisSession)
+            .filter(
+                AnalysisSession.workspace_id == session.workspace_id,
+                AnalysisSession.root_analysis_id == root_id,
+            )
+            .count(),
+        )
+    except Exception:
+        return max(1, session.revision_number or 1)
+
+
+def to_summary_dto(session: AnalysisSession, db: Optional[Session] = None) -> AnalysisSummaryDTO:
     thumb_url = None
     if session.media_type == "image" and session.media_storage_key:
         thumb_url = _media_url(session.id, "original")
@@ -68,6 +106,12 @@ def to_summary_dto(session: AnalysisSession) -> AnalysisSummaryDTO:
         if chosen:
             thumb_url = _media_url(session.id, f"seg_frame_{chosen.id}")
 
+    primary_res = next(
+        (r for r in (session.results or []) if r.task in ("ai_generated", "audio_deepfake")),
+        (session.results[0] if session.results else None),
+    )
+    has_media = bool(session.media_storage_key and storage_service.get_path(session.media_storage_key))
+
     return AnalysisSummaryDTO(
         id=session.id,
         title=session.title,
@@ -80,13 +124,19 @@ def to_summary_dto(session: AnalysisSession) -> AnalysisSummaryDTO:
         summary_verdict=session.summary_verdict,
         summary_confidence=session.summary_confidence,
         thumbnail_url=thumb_url,
+        parent_analysis_id=session.parent_analysis_id,
+        root_analysis_id=session.root_analysis_id or session.id,
+        revision_number=max(1, session.revision_number or 1),
+        revision_count=_compute_revision_count(db, session),
+        has_original_media=has_media,
+        model_version_summary=primary_res.model_version if primary_res else None,
         created_at=session.created_at,
         updated_at=session.updated_at,
     )
 
 
-def to_detail_dto(session: AnalysisSession) -> AnalysisDetailDTO:
-    base = to_summary_dto(session)
+def to_detail_dto(session: AnalysisSession, db: Optional[Session] = None) -> AnalysisDetailDTO:
+    base = to_summary_dto(session, db=db)
     results = [
         AnalysisResultDTO(
             id=r.id,
@@ -144,12 +194,44 @@ def to_detail_dto(session: AnalysisSession) -> AnalysisDetailDTO:
     )
 
 
+def _resolve_upload_title(
+    db: Session,
+    workspace_id: str,
+    media_type: str,
+    safe_orig: str,
+    custom_title: Optional[str],
+    fallback_label: str,
+    root_analysis_id: Optional[str] = None,
+    revision_number: int = 1,
+    root_title: Optional[str] = None,
+) -> str:
+    existing = get_existing_norm_titles(db, workspace_id)
+    if custom_title and custom_title.strip():
+        cleaned = clean_display_title(custom_title, fallback=fallback_label)
+        if normalize_title(cleaned) in existing:
+            suggestions = suggest_available_titles(cleaned, media_type, existing)
+            raise DuplicateTitleError(cleaned, suggestions)
+        return cleaned
+
+    if root_analysis_id and revision_number > 1 and root_title:
+        return next_revision_title(root_title, revision_number, existing)
+
+    raw_stem = Path(safe_orig).stem.replace("_", " ").replace("-", " ").strip()
+    base_title = clean_display_title(raw_stem, fallback=fallback_label)
+    return next_auto_title(base_title, existing)
+
+
 def run_image_analysis(
     db: Session,
     workspace_id: str,
     original_filename: str,
     content_type: str,
     raw_bytes: bytes,
+    custom_title: Optional[str] = None,
+    parent_analysis_id: Optional[str] = None,
+    root_analysis_id: Optional[str] = None,
+    revision_number: int = 1,
+    root_title: Optional[str] = None,
 ) -> AnalysisSession:
     safe_orig = sanitize_filename(original_filename)
     analysis_id = uuid.uuid4().hex
@@ -167,13 +249,24 @@ def run_image_analysis(
     except Exception as exc:
         raise ValueError(f"Invalid or corrupted image file: {exc}") from exc
 
+    title = _resolve_upload_title(
+        db=db,
+        workspace_id=workspace_id,
+        media_type="image",
+        safe_orig=safe_orig,
+        custom_title=custom_title,
+        fallback_label="Image Analysis",
+        root_analysis_id=root_analysis_id,
+        revision_number=revision_number,
+        root_title=root_title,
+    )
     storage_service.save_bytes(storage_key, raw_bytes)
 
-    title = Path(safe_orig).stem.replace("_", " ").replace("-", " ").strip()[:80] or "Image Analysis"
     session = AnalysisSession(
         id=analysis_id,
         workspace_id=workspace_id,
         title=title,
+        normalized_title=normalize_title(title),
         media_type="image",
         original_filename=safe_orig,
         media_storage_key=storage_key,
@@ -185,6 +278,9 @@ def run_image_analysis(
             "format": orig_format,
             "mode": pil_raw.mode,
         },
+        parent_analysis_id=parent_analysis_id,
+        root_analysis_id=root_analysis_id or analysis_id,
+        revision_number=max(1, revision_number),
         status="processing",
         progress=15,
         progress_stage="Running AI-generated image detector...",
@@ -399,11 +495,29 @@ def enqueue_video_analysis(
     original_filename: str,
     content_type: str,
     raw_bytes: bytes,
+    custom_title: Optional[str] = None,
+    parent_analysis_id: Optional[str] = None,
+    root_analysis_id: Optional[str] = None,
+    revision_number: int = 1,
+    root_title: Optional[str] = None,
 ) -> AnalysisSession:
     settings = get_settings()
     safe_orig = sanitize_filename(original_filename)
     analysis_id = uuid.uuid4().hex
     storage_key = f"{workspace_id}/{analysis_id}/{generate_safe_storage_name(safe_orig)}"
+
+    # Validate title uniqueness before writing media files
+    title = _resolve_upload_title(
+        db=db,
+        workspace_id=workspace_id,
+        media_type="video",
+        safe_orig=safe_orig,
+        custom_title=custom_title,
+        fallback_label="Video Analysis",
+        root_analysis_id=root_analysis_id,
+        revision_number=revision_number,
+        root_title=root_title,
+    )
 
     # Write temporarily to validate codec & duration before accepting job
     tmp_path = Path(settings.tmp_dir) / f"{analysis_id}_{generate_safe_storage_name(safe_orig)}"
@@ -422,12 +536,12 @@ def enqueue_video_analysis(
         )
 
     storage_service.save_file(storage_key, tmp_path)
-    title = Path(safe_orig).stem.replace("_", " ").replace("-", " ").strip()[:80] or "Video Analysis"
 
     session = AnalysisSession(
         id=analysis_id,
         workspace_id=workspace_id,
         title=title,
+        normalized_title=normalize_title(title),
         media_type="video",
         original_filename=safe_orig,
         media_storage_key=storage_key,
@@ -439,6 +553,9 @@ def enqueue_video_analysis(
             "analyzed_frames": 0,
             "suspicious_duration_s": 0.0,
         },
+        parent_analysis_id=parent_analysis_id,
+        root_analysis_id=root_analysis_id or analysis_id,
+        revision_number=max(1, revision_number),
         status="pending",
         progress=5,
         progress_stage="Queued for frame extraction...",
@@ -731,3 +848,161 @@ def _run_video_job(
         tmp_path.unlink(missing_ok=True)
         if acquired:
             _VIDEO_SEMAPHORE.release()
+
+
+def reanalyze_session(
+    db: Session,
+    workspace_id: str,
+    source_session: AnalysisSession,
+) -> AnalysisSession:
+    """
+    Re-run the latest active detection pipeline on a saved session's original uploaded
+    media without overwriting or deleting the previous revision.
+    """
+    if not source_session.media_storage_key:
+        raise FileNotFoundError(
+            "Original media file reference is missing for this saved analysis. Please upload the file again."
+        )
+    media_path = storage_service.get_path(source_session.media_storage_key)
+    if not media_path or not media_path.exists():
+        raise FileNotFoundError(
+            "Original uploaded media file is unavailable in storage. Please upload the file again to analyze."
+        )
+
+    root_id = source_session.root_analysis_id or source_session.id
+    # Prevent duplicate concurrent re-analysis requests on the same revision lineage
+    in_flight = (
+        db.query(AnalysisSession)
+        .filter(
+            AnalysisSession.workspace_id == workspace_id,
+            AnalysisSession.root_analysis_id == root_id,
+            AnalysisSession.status.in_(("pending", "processing")),
+        )
+        .first()
+    )
+    if in_flight:
+        raise RuntimeError(
+            f"A revision ({in_flight.title}) is already {in_flight.status}. Wait for it to complete before re-analyzing."
+        )
+
+    revisions = (
+        db.query(AnalysisSession)
+        .filter(
+            AnalysisSession.workspace_id == workspace_id,
+            AnalysisSession.root_analysis_id == root_id,
+        )
+        .order_by(AnalysisSession.revision_number.asc(), AnalysisSession.created_at.asc())
+        .all()
+    )
+    next_rev = max((r.revision_number or 1 for r in revisions), default=1) + 1
+    root_title = revisions[0].title if revisions else source_session.title
+    raw_bytes = media_path.read_bytes()
+
+    if source_session.media_type == "image":
+        return run_image_analysis(
+            db=db,
+            workspace_id=workspace_id,
+            original_filename=source_session.original_filename,
+            content_type=source_session.media_mime_type or "image/png",
+            raw_bytes=raw_bytes,
+            parent_analysis_id=source_session.id,
+            root_analysis_id=root_id,
+            revision_number=next_rev,
+            root_title=root_title,
+        )
+    elif source_session.media_type == "video":
+        return enqueue_video_analysis(
+            db=db,
+            workspace_id=workspace_id,
+            original_filename=source_session.original_filename,
+            content_type=source_session.media_mime_type or "video/mp4",
+            raw_bytes=raw_bytes,
+            parent_analysis_id=source_session.id,
+            root_analysis_id=root_id,
+            revision_number=next_rev,
+            root_title=root_title,
+        )
+    else:
+        raise ValueError(f"Re-analysis is not yet available for media type '{source_session.media_type}'.")
+
+
+def get_revision_history(
+    db: Session,
+    workspace_id: str,
+    session: AnalysisSession,
+) -> RevisionsResponseDTO:
+    """Return all revisions sharing the same root_analysis_id plus a factual before/after diff."""
+    root_id = session.root_analysis_id or session.id
+    rows = (
+        db.query(AnalysisSession)
+        .filter(
+            AnalysisSession.workspace_id == workspace_id,
+            AnalysisSession.root_analysis_id == root_id,
+        )
+        .order_by(AnalysisSession.revision_number.asc(), AnalysisSession.created_at.asc())
+        .all()
+    )
+    entries: List[RevisionEntryDTO] = []
+    for r in rows:
+        primary = next(
+            (res for res in (r.results or []) if res.task in ("ai_generated", "audio_deepfake")),
+            (r.results[0] if r.results else None),
+        )
+        scores_by_task: Dict[str, Optional[float]] = {}
+        for res in r.results or []:
+            rd = res.result_data if isinstance(res.result_data, dict) else {}
+            sc = rd.get("fake_probability")
+            if sc is None:
+                sc = rd.get("max_fake_probability")
+            if sc is None:
+                sc = rd.get("synthetic_probability")
+            scores_by_task[res.task] = float(sc) if isinstance(sc, (int, float)) else res.confidence
+        entries.append(
+            RevisionEntryDTO(
+                id=r.id,
+                title=r.title,
+                parent_analysis_id=r.parent_analysis_id,
+                root_analysis_id=r.root_analysis_id or r.id,
+                revision_number=max(1, r.revision_number or 1),
+                status=r.status,
+                summary_verdict=r.summary_verdict,
+                summary_confidence=r.summary_confidence,
+                model_name=primary.model_name if primary else None,
+                model_version=primary.model_version if primary else None,
+                scores_by_task=scores_by_task,
+                created_at=r.created_at,
+            )
+        )
+
+    comparison = None
+    completed = [e for e in entries if e.status == "completed"]
+    if len(completed) >= 2:
+        prev_e, latest_e = completed[-2], completed[-1]
+        comparison = {
+            "previous_id": prev_e.id,
+            "previous_revision": prev_e.revision_number,
+            "previous_model": prev_e.model_name,
+            "previous_version": prev_e.model_version,
+            "previous_verdict": prev_e.summary_verdict,
+            "previous_score": prev_e.summary_confidence,
+            "previous_scores_by_task": prev_e.scores_by_task,
+            "latest_id": latest_e.id,
+            "latest_revision": latest_e.revision_number,
+            "latest_model": latest_e.model_name,
+            "latest_version": latest_e.model_version,
+            "latest_verdict": latest_e.summary_verdict,
+            "latest_score": latest_e.summary_confidence,
+            "latest_scores_by_task": latest_e.scores_by_task,
+            "verdict_changed": prev_e.summary_verdict != latest_e.summary_verdict,
+            "note": (
+                "Differences reflect model version or pipeline updates. "
+                "A higher or lower detector score does not by itself prove improved accuracy."
+            ),
+        }
+
+    return RevisionsResponseDTO(
+        root_analysis_id=root_id,
+        current_analysis_id=session.id,
+        revisions=entries,
+        comparison=comparison,
+    )

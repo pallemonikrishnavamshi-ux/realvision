@@ -21,6 +21,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import desc, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -40,13 +41,26 @@ from app.schemas.analysis import (
     AnalysisDetailDTO,
     AnalysisListResponse,
     JobStatusDTO,
+    ReanalyzeResponseDTO,
     RenameSessionRequest,
+    RevisionsResponseDTO,
+    TitleCheckResponse,
 )
 from app.services.analysis_service import (
+    DuplicateTitleError,
     enqueue_video_analysis,
+    get_revision_history,
+    reanalyze_session,
     run_image_analysis,
     to_detail_dto,
     to_summary_dto,
+)
+from app.services.naming import (
+    DUPLICATE_TITLE_MESSAGE,
+    clean_display_title,
+    get_existing_norm_titles,
+    normalize_title,
+    suggest_available_titles,
 )
 from app.services.storage import storage_service
 
@@ -131,6 +145,7 @@ async def analyze_image(
     request: Request,
     response: Response,
     file: UploadFile = File(...),
+    title: Optional[str] = Query(default=None, max_length=200),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
@@ -165,7 +180,25 @@ async def analyze_image(
             original_filename=file.filename or "image.png",
             content_type=file.content_type or "image/png",
             raw_bytes=raw,
+            custom_title=title,
         )
+    except DuplicateTitleError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_TITLE",
+                "message": DUPLICATE_TITLE_MESSAGE,
+                "suggestions": exc.suggestions,
+            },
+        ) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        existing = get_existing_norm_titles(db, ws_id)
+        suggestions = suggest_available_titles(title or file.filename or "Image", "image", existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "DUPLICATE_TITLE", "message": DUPLICATE_TITLE_MESSAGE, "suggestions": suggestions},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -174,7 +207,7 @@ async def analyze_image(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=session.error_message or "Image inference failed.",
         )
-    return to_detail_dto(session)
+    return to_detail_dto(session, db=db)
 
 
 @router.post(
@@ -187,6 +220,7 @@ async def analyze_video(
     request: Request,
     response: Response,
     file: UploadFile = File(...),
+    title: Optional[str] = Query(default=None, max_length=200),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
@@ -221,7 +255,25 @@ async def analyze_video(
             original_filename=file.filename or "video.mp4",
             content_type=file.content_type or "video/mp4",
             raw_bytes=raw,
+            custom_title=title,
         )
+    except DuplicateTitleError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_TITLE",
+                "message": DUPLICATE_TITLE_MESSAGE,
+                "suggestions": exc.suggestions,
+            },
+        ) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        existing = get_existing_norm_titles(db, ws_id)
+        suggestions = suggest_available_titles(title or file.filename or "Video", "video", existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "DUPLICATE_TITLE", "message": DUPLICATE_TITLE_MESSAGE, "suggestions": suggestions},
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
@@ -232,7 +284,7 @@ async def analyze_video(
         progress=session.progress,
         stage=session.progress_stage,
         error_message=session.error_message,
-        analysis=to_detail_dto(session),
+        analysis=to_detail_dto(session, db=db),
     )
 
 
@@ -263,13 +315,44 @@ def get_job_status(
     )
 
 
+@router.get("/api/analyses/check-title", response_model=TitleCheckResponse, tags=["History"])
+def check_analysis_title(
+    title: str = Query(..., min_length=1, max_length=200),
+    media_type: str = Query(default="image", pattern="^(image|video|audio)$"),
+    exclude_id: Optional[str] = Query(default=None),
+    request: Request = None,
+    response: Response = None,
+    db: Session = Depends(get_db),
+):
+    ws_id, _ = get_or_create_workspace_id(request, response)
+    cleaned = clean_display_title(title)
+    norm = normalize_title(cleaned)
+    if not norm:
+        return TitleCheckResponse(
+            available=False,
+            normalized_title="",
+            message="Analysis name cannot be empty.",
+            suggestions=[],
+        )
+    existing = get_existing_norm_titles(db, ws_id, exclude_id=exclude_id)
+    if norm in existing:
+        suggestions = suggest_available_titles(cleaned, media_type, existing)
+        return TitleCheckResponse(
+            available=False,
+            normalized_title=norm,
+            message=DUPLICATE_TITLE_MESSAGE,
+            suggestions=suggestions,
+        )
+    return TitleCheckResponse(available=True, normalized_title=norm)
+
+
 @router.get("/api/analyses", response_model=AnalysisListResponse, tags=["History"])
 def list_analyses(
     request: Request,
     response: Response,
     q: Optional[str] = Query(default=None, max_length=120),
-    media_type: Optional[str] = Query(default=None, pattern="^(image|video)$"),
-    limit: int = Query(default=50, ge=1, le=200),
+    media_type: Optional[str] = Query(default=None, pattern="^(image|video|audio)$"),
+    limit: int = Query(default=100, ge=1, le=200),
     db: Session = Depends(get_db),
 ):
     ws_id, _ = get_or_create_workspace_id(request, response)
@@ -286,9 +369,9 @@ def list_analyses(
             )
         )
     total = query.count()
-    items = query.order_by(desc(AnalysisSession.created_at)).limit(limit).all()
+    items = query.order_by(desc(AnalysisSession.updated_at), desc(AnalysisSession.created_at)).limit(limit).all()
     return AnalysisListResponse(
-        items=[to_summary_dto(s) for s in items],
+        items=[to_summary_dto(s, db=db) for s in items],
         total=total,
     )
 
@@ -309,7 +392,64 @@ def get_analysis(
     )
     if not session:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
-    return to_detail_dto(session)
+    return to_detail_dto(session, db=db)
+
+
+@router.get("/api/analyses/{analysis_id}/revisions", response_model=RevisionsResponseDTO, tags=["History"])
+def list_analysis_revisions(
+    analysis_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(request)
+    if not ws_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
+    session = (
+        db.query(AnalysisSession)
+        .filter(AnalysisSession.id == analysis_id, AnalysisSession.workspace_id == ws_id)
+        .first()
+    )
+    if not session:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
+    return get_revision_history(db=db, workspace_id=ws_id, session=session)
+
+
+@router.post("/api/analyses/{analysis_id}/reanalyze", response_model=ReanalyzeResponseDTO, tags=["Analysis"])
+def trigger_reanalysis(
+    analysis_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    ws_id = require_workspace_id(request)
+    if not ws_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
+    source = (
+        db.query(AnalysisSession)
+        .filter(AnalysisSession.id == analysis_id, AnalysisSession.workspace_id == ws_id)
+        .first()
+    )
+    if not source:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
+
+    try:
+        new_session = reanalyze_session(db=db, workspace_id=ws_id, source_session=source)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    mode = "sync" if new_session.media_type in ("image", "audio") else "async"
+    return ReanalyzeResponseDTO(
+        mode=mode,
+        job_id=new_session.id,
+        analysis_id=new_session.id,
+        status=new_session.status,
+        progress=new_session.progress,
+        stage=new_session.progress_stage,
+        analysis=to_detail_dto(new_session, db=db) if mode == "sync" or new_session.status in ("completed", "failed") else None,
+    )
 
 
 @router.patch("/api/analyses/{analysis_id}", response_model=AnalysisDetailDTO, tags=["History"])
@@ -329,11 +469,43 @@ def rename_analysis(
     )
     if not session:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
-    session.title = payload.title.strip()
+
+    cleaned = clean_display_title(payload.title, fallback="")
+    if not cleaned:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Analysis name cannot be empty.")
+    norm = normalize_title(cleaned)
+
+    existing = get_existing_norm_titles(db, ws_id, exclude_id=session.id)
+    if norm in existing:
+        suggestions = suggest_available_titles(cleaned, session.media_type, existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_TITLE",
+                "message": DUPLICATE_TITLE_MESSAGE,
+                "suggestions": suggestions,
+            },
+        )
+
+    session.title = cleaned
+    session.normalized_title = norm
     session.updated_at = datetime.now(timezone.utc)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        existing = get_existing_norm_titles(db, ws_id, exclude_id=session.id)
+        suggestions = suggest_available_titles(cleaned, session.media_type, existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_TITLE",
+                "message": DUPLICATE_TITLE_MESSAGE,
+                "suggestions": suggestions,
+            },
+        ) from exc
     db.refresh(session)
-    return to_detail_dto(session)
+    return to_detail_dto(session, db=db)
 
 
 @router.delete("/api/analyses/{analysis_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["History"])

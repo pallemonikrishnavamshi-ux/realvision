@@ -180,3 +180,145 @@ def test_workspace_isolation_empty_and_404(client: TestClient):
 
     # Missing ID returns 404
     assert client.get("/api/analyses/nonexistent123", headers={"X-TruePixel-Workspace": token_a}).status_code == 404
+
+
+def test_duplicate_title_suggestions_and_api_check(client: TestClient):
+    from app.services.naming import (
+        clean_display_title,
+        next_auto_title,
+        next_revision_title,
+        normalize_title,
+        suggest_available_titles,
+    )
+
+    assert clean_display_title("  College   Test  ") == "College Test"
+    assert normalize_title("  College   Test  ") == "college test"
+
+    existing = {"college test", "college test (2)"}
+    sugs = suggest_available_titles("College Test", "video", existing)
+    assert "College Test" not in sugs
+    assert "College Test (2)" not in sugs
+    assert "College Test (3)" in sugs
+    assert "College Test - Video" in sugs
+    assert next_auto_title("College Test", existing) == "College Test (3)"
+    assert next_revision_title("College Test", 2, {"college test"}) == "College Test (Rev 2)"
+
+    # Workspace check-title API
+    r1 = client.post("/api/workspace/init")
+    tok = r1.headers.get("X-TruePixel-Workspace") or client.cookies.get("truepixel_workspace")
+    assert tok
+    rc = client.get(
+        "/api/analyses/check-title?title=College%20Test&media_type=image",
+        headers={"X-TruePixel-Workspace": tok},
+    )
+    assert rc.status_code == 200
+    assert rc.json()["available"] is True
+
+
+def test_rename_duplicate_conflict_and_revision_history(client: TestClient):
+    from app.database.models import AnalysisResult, AnalysisSession
+    from app.database.session import SessionLocal
+    from app.services.naming import normalize_title
+
+    r1 = client.post("/api/workspace/init")
+    tok = r1.headers.get("X-TruePixel-Workspace") or client.cookies.get("truepixel_workspace")
+    assert tok
+    ws_id = tok.split(".")[0]
+
+    db = SessionLocal()
+    id_a = "a" * 32
+    id_b = "b" * 32
+    try:
+        s1 = AnalysisSession(
+            id=id_a,
+            workspace_id=ws_id,
+            title="College Test",
+            normalized_title=normalize_title("College Test"),
+            media_type="image",
+            original_filename="college.png",
+            file_size_bytes=1234,
+            status="completed",
+            progress=100,
+            summary_verdict="no_detected_anomaly",
+            summary_confidence=0.12,
+            root_analysis_id=id_a,
+            revision_number=1,
+        )
+        s2 = AnalysisSession(
+            id=id_b,
+            workspace_id=ws_id,
+            title="College Test (Rev 2)",
+            normalized_title=normalize_title("College Test (Rev 2)"),
+            media_type="image",
+            original_filename="college.png",
+            file_size_bytes=1234,
+            status="completed",
+            progress=100,
+            summary_verdict="potential_ai_generated",
+            summary_confidence=0.88,
+            parent_analysis_id=id_a,
+            root_analysis_id=id_a,
+            revision_number=2,
+        )
+        db.add_all([s1, s2])
+        db.flush()
+        db.add(
+            AnalysisResult(
+                analysis_id=id_a,
+                task="ai_generated",
+                model_name="CF+dima806",
+                model_version="v3.0-platt-cal",
+                status="completed",
+                prediction="no_anomaly_detected",
+                confidence=0.12,
+                threshold=0.5,
+                result_data={"fake_probability": 0.12},
+            )
+        )
+        db.add(
+            AnalysisResult(
+                analysis_id=id_b,
+                task="ai_generated",
+                model_name="SMOGY Swin-Base",
+                model_version="v4.0-smogy",
+                status="completed",
+                prediction="potential_ai_generated",
+                confidence=0.88,
+                threshold=0.5,
+                result_data={"fake_probability": 0.88},
+            )
+        )
+        db.commit()
+
+        # Case-insensitive rename collision returns 409 with suggestions
+        rr = client.patch(
+            f"/api/analyses/{id_b}",
+            json={"title": "  college   TEST  "},
+            headers={"X-TruePixel-Workspace": tok},
+        )
+        assert rr.status_code == 409
+        body = rr.json()["detail"]
+        assert body["code"] == "DUPLICATE_TITLE"
+        assert "An analysis with this name already exists" in body["message"]
+        assert len(body["suggestions"]) >= 2
+
+        # Revisions endpoint returns both revisions + before/after comparison
+        rv = client.get(f"/api/analyses/{id_a}/revisions", headers={"X-TruePixel-Workspace": tok})
+        assert rv.status_code == 200
+        rvj = rv.json()
+        assert len(rvj["revisions"]) == 2
+        assert rvj["comparison"]["verdict_changed"] is True
+        assert rvj["comparison"]["previous_version"] == "v3.0-platt-cal"
+        assert rvj["comparison"]["latest_version"] == "v4.0-smogy"
+
+        # Re-analyze with missing media file returns clear 404
+        ra = client.post(f"/api/analyses/{id_a}/reanalyze", headers={"X-TruePixel-Workspace": tok})
+        assert ra.status_code == 404
+        assert "upload" in ra.json()["detail"].lower()
+
+        # Clean up disposable test rows so live DB stays spotless
+        db.delete(s2)
+        db.delete(s1)
+        db.commit()
+    finally:
+        db.close()

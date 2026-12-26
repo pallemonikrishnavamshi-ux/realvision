@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   Check,
   Download,
   Film,
+  History,
   Image as ImageIcon,
   Info,
   Loader2,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { api, resolveApiUrl } from '../services/api';
-import { AnalysisDetail, ForensicEvidence, VideoSegment } from '../types';
+import { api, DuplicateTitleApiError, resolveApiUrl } from '../services/api';
+import { AnalysisDetail, ForensicEvidence, RevisionsResponse, VideoSegment } from '../types';
 import {
   formatBytes,
   formatParams,
@@ -23,6 +25,7 @@ import {
   verdictMeta,
 } from '../utils/format';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { DuplicateNameModal } from '../components/DuplicateNameModal';
 import { VideoDurationDonut } from '../components/VideoDurationDonut';
 import { computeVideoDurationBreakdown } from '../utils/videoBreakdown';
 
@@ -32,6 +35,7 @@ interface AnalysisPageProps {
   onHistoryRefresh: () => Promise<void>;
   onDeleteSession: (id: string) => Promise<void>;
   onRenameSession: (id: string, title: string) => Promise<void>;
+  onReanalyzeSession: (id: string) => Promise<void>;
 }
 
 const TIMELINE_COLORS: Record<string, string> = {
@@ -56,6 +60,7 @@ export function AnalysisPage({
   onHistoryRefresh,
   onDeleteSession,
   onRenameSession,
+  onReanalyzeSession,
 }: AnalysisPageProps) {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -65,9 +70,21 @@ export function AnalysisPage({
   const [error, setError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
-  // Rename state
+  // Rename state & duplicate modal
   const [renaming, setRenaming] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
+  const [dupModal, setDupModal] = useState<{
+    open: boolean;
+    message: string;
+    attempted: string;
+    suggestions: string[];
+  }>({ open: false, message: '', attempted: '', suggestions: [] });
+  const [dupBusy, setDupBusy] = useState(false);
+
+  // Re-analysis & revision history state
+  const [reanalyzing, setReanalyzing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [revisions, setRevisions] = useState<RevisionsResponse | null>(null);
 
   // Delete confirm
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -90,7 +107,9 @@ export function AnalysisPage({
   const load = async (targetId: string) => {
     setLoading(true);
     setError(null);
+    setActionError(null);
     setData(null);
+    setRevisions(null);
     setMediaError(false);
     setHeatmapError(false);
     setActiveSegId(null);
@@ -104,6 +123,8 @@ export function AnalysisPage({
       const hasAiHm = evItems.some((e) => e.evidence_type === 'ai_heatmap');
       const hasFaceHm = evItems.some((e) => e.evidence_type === 'face_gradcam');
       setHeatmapSource(hasAiHm ? 'ai' : hasFaceHm ? 'face' : 'ai');
+      // Fetch revision lineage non-blockingly
+      api.getRevisions(targetId).then(setRevisions).catch(() => setRevisions(null));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load analysis session.');
     } finally {
@@ -205,17 +226,48 @@ export function AnalysisPage({
     }
   };
 
-  const commitRename = async () => {
+  const commitRename = async (titleOverride?: string) => {
     if (!data) return;
-    const trimmed = titleDraft.trim();
-    setRenaming(false);
+    const trimmed = (titleOverride ?? titleDraft).trim();
     if (!trimmed || trimmed === data.title) {
+      setRenaming(false);
       setTitleDraft(data.title);
       return;
     }
-    await onRenameSession(data.id, trimmed);
-    setData({ ...data, title: trimmed });
-    onTitleChange(trimmed);
+    setActionError(null);
+    try {
+      await onRenameSession(data.id, trimmed);
+      setRenaming(false);
+      setDupModal((d) => ({ ...d, open: false }));
+      setData({ ...data, title: trimmed });
+      onTitleChange(trimmed);
+    } catch (err) {
+      if (err instanceof DuplicateTitleApiError) {
+        setRenaming(false);
+        setDupModal({
+          open: true,
+          message: err.message,
+          attempted: trimmed,
+          suggestions: err.suggestions,
+        });
+      } else {
+        setRenaming(false);
+        setActionError(err instanceof Error ? err.message : 'Failed to rename analysis.');
+      }
+    }
+  };
+
+  const handleReanalyze = async () => {
+    if (!data || reanalyzing) return;
+    setActionError(null);
+    setReanalyzing(true);
+    try {
+      await onReanalyzeSession(data.id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Re-analysis could not be started.');
+    } finally {
+      setReanalyzing(false);
+    }
   };
 
   const confirmDelete = async () => {
@@ -317,6 +369,11 @@ export function AnalysisPage({
                 {data.media_type === 'video' ? <Film className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
                 {data.media_type.toUpperCase()}
               </span>
+              {data.revision_number && data.revision_number > 1 && (
+                <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-[#4F46E5] dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300">
+                  Rev {data.revision_number}
+                </span>
+              )}
               {data.status === 'completed' && (
                 <span className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium ${vm.badgeClass}`}>
                   <span className={`h-1.5 w-1.5 rounded-full ${vm.dotClass}`} />
@@ -343,7 +400,7 @@ export function AnalysisPage({
                   className="w-full max-w-sm rounded-md border border-[#4F46E5] bg-white px-2.5 py-1 text-base font-semibold text-slate-900 focus:outline-none dark:bg-slate-900 dark:text-slate-100"
                 />
                 <button
-                  onClick={commitRename}
+                  onClick={() => commitRename()}
                   className="rounded-md bg-[#4F46E5] p-1.5 text-white hover:bg-[#4338CA]"
                   aria-label="Save title"
                 >
@@ -362,6 +419,21 @@ export function AnalysisPage({
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {data.status === 'completed' && (
+              <button
+                onClick={handleReanalyze}
+                disabled={reanalyzing || data.has_original_media === false}
+                title={
+                  data.has_original_media === false
+                    ? 'Original uploaded media is unavailable. Please upload again.'
+                    : 'Re-run latest active pipeline while preserving this result'
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-medium text-[#4F46E5] hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-300 dark:hover:bg-indigo-900/50"
+              >
+                {reanalyzing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                Re-analyze
+              </button>
+            )}
             <button
               onClick={() => {
                 setTitleDraft(data.title);
@@ -388,6 +460,12 @@ export function AnalysisPage({
             </button>
           </div>
         </div>
+
+        {actionError && (
+          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+            {actionError}
+          </div>
+        )}
 
         {/* Pending / processing progress */}
         {(data.status === 'pending' || data.status === 'processing') && (
@@ -1057,6 +1135,101 @@ export function AnalysisPage({
         </section>
       )}
 
+      {/* Version History & Before/After Comparison */}
+      {revisions && revisions.revisions.length > 1 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+          <div className="mb-3 flex items-center gap-2">
+            <History className="h-4 w-4 text-[#4F46E5]" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Analysis Version History ({revisions.revisions.length} revisions)
+            </h3>
+          </div>
+
+          {revisions.comparison && (
+            <div className="mb-4 grid gap-3 rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 text-xs sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-900/50">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Previous — Rev {revisions.comparison.previous_revision}
+                </div>
+                <div className="mt-0.5 font-medium text-slate-800 dark:text-slate-200">
+                  {verdictMeta(revisions.comparison.previous_verdict).label}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {revisions.comparison.previous_model || '—'} ({revisions.comparison.previous_version || '—'}) ·{' '}
+                  {formatPercent(revisions.comparison.previous_score)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#4F46E5] dark:text-indigo-400">
+                  Latest — Rev {revisions.comparison.latest_revision}
+                </div>
+                <div className="mt-0.5 font-medium text-slate-800 dark:text-slate-200">
+                  {verdictMeta(revisions.comparison.latest_verdict).label}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {revisions.comparison.latest_model || '—'} ({revisions.comparison.latest_version || '—'}) ·{' '}
+                  {formatPercent(revisions.comparison.latest_score)}
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 sm:col-span-2 dark:text-slate-400">
+                {revisions.comparison.note}
+              </p>
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                <tr>
+                  <th className="px-3 py-1.5">Revision</th>
+                  <th className="px-3 py-1.5">Title</th>
+                  <th className="px-3 py-1.5">Model / Version</th>
+                  <th className="px-3 py-1.5">Finding</th>
+                  <th className="px-3 py-1.5">Peak Score</th>
+                  <th className="px-3 py-1.5">Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {revisions.revisions.map((rev) => {
+                  const isCurrent = rev.id === data.id;
+                  const rm = verdictMeta(rev.summary_verdict);
+                  return (
+                    <tr key={rev.id} className={isCurrent ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''}>
+                      <td className="px-3 py-2 font-mono font-semibold text-slate-700 dark:text-slate-200">
+                        Rev {rev.revision_number}
+                      </td>
+                      <td className="px-3 py-2">
+                        {isCurrent ? (
+                          <span className="font-medium text-slate-900 dark:text-slate-100">{rev.title} (current)</span>
+                        ) : (
+                          <Link to={`/analysis/${rev.id}`} className="font-medium text-[#4F46E5] hover:underline dark:text-indigo-400">
+                            {rev.title}
+                          </Link>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-slate-600 dark:text-slate-300">
+                        {rev.model_name || '—'} {rev.model_version ? `(${rev.model_version})` : ''}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-medium ${rm.badgeClass}`}>
+                          {rm.shortLabel}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 tabular-nums text-slate-700 dark:text-slate-300">
+                        {formatPercent(rev.summary_confidence)}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2 text-slate-500">
+                        {formatRelativeDate(rev.created_at)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <ConfirmDialog
         open={confirmOpen}
         title="Delete analysis session?"
@@ -1065,6 +1238,24 @@ export function AnalysisPage({
         onConfirm={confirmDelete}
         onCancel={() => setConfirmOpen(false)}
         busy={deleting}
+      />
+
+      <DuplicateNameModal
+        key={dupModal.attempted + data.id}
+        open={dupModal.open}
+        message={dupModal.message}
+        attemptedTitle={dupModal.attempted}
+        suggestions={dupModal.suggestions}
+        busy={dupBusy}
+        onCancel={() => setDupModal((d) => ({ ...d, open: false }))}
+        onSelect={async (newTitle) => {
+          setDupBusy(true);
+          try {
+            await commitRename(newTitle);
+          } finally {
+            setDupBusy(false);
+          }
+        }}
       />
     </div>
   );

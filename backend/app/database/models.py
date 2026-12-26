@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.session import Base
@@ -24,12 +24,18 @@ class AnalysisSession(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     workspace_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
-    media_type: Mapped[str] = mapped_column(String(16), nullable=False)  # "image" | "video"
+    normalized_title: Mapped[Optional[str]] = mapped_column(String(220), nullable=True, index=True)
+    media_type: Mapped[str] = mapped_column(String(16), nullable=False)  # "image" | "video" | "audio"
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
     media_storage_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     media_mime_type: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     metadata_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+
+    # Re-analysis revision lineage (preserves all previous versions)
+    parent_analysis_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
+    root_analysis_id: Mapped[Optional[str]] = mapped_column(String(32), nullable=True, index=True)
+    revision_number: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
     status: Mapped[str] = mapped_column(
         String(24), nullable=False, default="pending"
@@ -62,6 +68,8 @@ class AnalysisSession(Base):
 
     __table_args__ = (
         Index("ix_analysis_sessions_ws_created", "workspace_id", "created_at"),
+        Index("ix_analysis_sessions_ws_media", "workspace_id", "media_type"),
+        UniqueConstraint("workspace_id", "normalized_title", name="uq_analysis_ws_norm_title"),
     )
 
 

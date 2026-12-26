@@ -232,7 +232,9 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
         else "N/A"
     )
     meta_rows = [
+        ["Analysis ID", session.id],
         ["Session Title", session.title],
+        ["Revision", f"Revision {max(1, getattr(session, 'revision_number', 1) or 1)}" + (f" (parent: {session.parent_analysis_id[:8]}…)" if getattr(session, "parent_analysis_id", None) else " (original)")],
         ["Media Type", session.media_type.upper()],
         ["Original File", session.original_filename],
         ["File Size", f"{session.file_size_bytes / 1024:.1f} KB"],

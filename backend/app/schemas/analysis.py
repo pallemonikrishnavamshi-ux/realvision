@@ -55,6 +55,12 @@ class AnalysisSummaryDTO(BaseModel):
     summary_verdict: Optional[str] = None
     summary_confidence: Optional[float] = None
     thumbnail_url: Optional[str] = None
+    parent_analysis_id: Optional[str] = None
+    root_analysis_id: Optional[str] = None
+    revision_number: int = 1
+    revision_count: int = 1
+    has_original_media: bool = False
+    model_version_summary: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 
@@ -73,6 +79,45 @@ class AnalysisDetailDTO(AnalysisSummaryDTO):
 
 class RenameSessionRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
+
+
+class TitleCheckResponse(BaseModel):
+    available: bool
+    normalized_title: str
+    message: Optional[str] = None
+    suggestions: List[str] = Field(default_factory=list)
+
+
+class ReanalyzeResponseDTO(BaseModel):
+    mode: str  # "sync" | "async"
+    job_id: str
+    analysis_id: str
+    status: str
+    progress: int
+    stage: Optional[str] = None
+    analysis: Optional[AnalysisDetailDTO] = None
+
+
+class RevisionEntryDTO(BaseModel):
+    id: str
+    title: str
+    parent_analysis_id: Optional[str] = None
+    root_analysis_id: Optional[str] = None
+    revision_number: int
+    status: str
+    summary_verdict: Optional[str] = None
+    summary_confidence: Optional[float] = None
+    model_name: Optional[str] = None
+    model_version: Optional[str] = None
+    scores_by_task: Dict[str, Optional[float]] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class RevisionsResponseDTO(BaseModel):
+    root_analysis_id: str
+    current_analysis_id: str
+    revisions: List[RevisionEntryDTO] = Field(default_factory=list)
+    comparison: Optional[Dict[str, Any]] = None
 
 
 class JobStatusDTO(BaseModel):

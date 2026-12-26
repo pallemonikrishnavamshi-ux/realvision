@@ -1,4 +1,4 @@
-export type MediaType = 'image' | 'video';
+export type MediaType = 'image' | 'video' | 'audio';
 
 export interface AnalysisResult {
   id: string;
@@ -49,8 +49,70 @@ export interface AnalysisSummary {
   summary_verdict: string | null;
   summary_confidence: number | null;
   thumbnail_url: string | null;
+  parent_analysis_id?: string | null;
+  root_analysis_id?: string | null;
+  revision_number?: number;
+  revision_count?: number;
+  has_original_media?: boolean;
+  model_version_summary?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface TitleCheckResponse {
+  available: boolean;
+  normalized_title: string;
+  message?: string | null;
+  suggestions: string[];
+}
+
+export interface ReanalyzeResponse {
+  mode: 'sync' | 'async' | string;
+  job_id: string;
+  analysis_id: string;
+  status: string;
+  progress: number;
+  stage: string | null;
+  analysis: AnalysisDetail | null;
+}
+
+export interface RevisionEntry {
+  id: string;
+  title: string;
+  parent_analysis_id: string | null;
+  root_analysis_id: string | null;
+  revision_number: number;
+  status: string;
+  summary_verdict: string | null;
+  summary_confidence: number | null;
+  model_name: string | null;
+  model_version: string | null;
+  scores_by_task: Record<string, number | null>;
+  created_at: string;
+}
+
+export interface RevisionsResponse {
+  root_analysis_id: string;
+  current_analysis_id: string;
+  revisions: RevisionEntry[];
+  comparison: {
+    previous_id: string;
+    previous_revision: number;
+    previous_model: string | null;
+    previous_version: string | null;
+    previous_verdict: string | null;
+    previous_score: number | null;
+    previous_scores_by_task: Record<string, number | null>;
+    latest_id: string;
+    latest_revision: number;
+    latest_model: string | null;
+    latest_version: string | null;
+    latest_verdict: string | null;
+    latest_score: number | null;
+    latest_scores_by_task: Record<string, number | null>;
+    verdict_changed: boolean;
+    note: string;
+  } | null;
 }
 
 export interface AnalysisExplanation {
@@ -167,5 +229,8 @@ export interface HealthPayload {
     max_video_duration_seconds: number;
     video_sample_fps: number;
     max_concurrent_video_jobs: number;
+    audio_enabled?: boolean;
+    max_audio_size_mb?: number;
+    max_audio_duration_seconds?: number;
   };
 }

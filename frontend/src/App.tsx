@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { WorkspaceLayout } from './layouts/WorkspaceLayout';
 import { HomePage } from './pages/HomePage';
 import { AnalysisPage } from './pages/AnalysisPage';
@@ -14,6 +14,7 @@ import { useTheme } from './hooks/useTheme';
 function AppShell() {
   const { dark, toggle } = useTheme();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [health, setHealth] = useState<HealthPayload | null>(null);
   const [history, setHistory] = useState<AnalysisSummary[]>([]);
@@ -61,6 +62,12 @@ function AppShell() {
     await refreshHistory(searchQuery);
   };
 
+  const handleReanalyze = async (id: string) => {
+    const res = await api.reanalyze(id);
+    await refreshHistory(searchQuery);
+    navigate(`/analysis/${res.analysis_id}`);
+  };
+
   const handleCreated = (_detail: AnalysisDetail) => {
     // History list is refreshed immediately after
   };
@@ -74,6 +81,8 @@ function AppShell() {
       onSearchChange={setSearchQuery}
       onRenameSession={handleRename}
       onDeleteSession={handleDelete}
+      onReanalyzeSession={handleReanalyze}
+      audioEnabled={Boolean(health?.limits.audio_enabled)}
       dark={dark}
       onToggleTheme={toggle}
     >
@@ -98,12 +107,20 @@ function AppShell() {
                 onHistoryRefresh={() => refreshHistory(searchQuery)}
                 onDeleteSession={handleDelete}
                 onRenameSession={handleRename}
+                onReanalyzeSession={handleReanalyze}
               />
             }
           />
           <Route
             path="/reports"
-            element={<SavedReportsPage history={history} onDeleteSession={handleDelete} />}
+            element={
+              <SavedReportsPage
+                history={history}
+                audioEnabled={Boolean(health?.limits.audio_enabled)}
+                onDeleteSession={handleDelete}
+                onReanalyzeSession={handleReanalyze}
+              />
+            }
           />
           <Route path="/performance" element={<ModelPerformancePage />} />
           <Route path="/about" element={<AboutPage />} />

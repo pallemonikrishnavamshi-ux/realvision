@@ -4,8 +4,22 @@ import {
   HealthPayload,
   JobStatus,
   LiveModelInfo,
+  MediaType,
   ModelPerformancePayload,
+  ReanalyzeResponse,
+  RevisionsResponse,
+  TitleCheckResponse,
 } from '../types';
+
+export class DuplicateTitleApiError extends Error {
+  code = 'DUPLICATE_TITLE';
+  suggestions: string[];
+  constructor(message: string, suggestions: string[] = []) {
+    super(message);
+    this.name = 'DuplicateTitleApiError';
+    this.suggestions = suggestions;
+  }
+}
 
 const BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
 
@@ -20,8 +34,15 @@ async function handleResponse<T>(res: Response): Promise<T> {
     let detail = `Request failed (${res.status})`;
     try {
       const data = await res.json();
+      if (data?.detail && typeof data.detail === 'object' && data.detail.code === 'DUPLICATE_TITLE') {
+        throw new DuplicateTitleApiError(
+          data.detail.message || 'An analysis with this name already exists. Choose another name or use a suggested name.',
+          Array.isArray(data.detail.suggestions) ? data.detail.suggestions : []
+        );
+      }
       if (data?.detail) detail = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
-    } catch {
+    } catch (err) {
+      if (err instanceof DuplicateTitleApiError) throw err;
       // ignore non-JSON body
     }
     throw new Error(detail);
@@ -40,7 +61,7 @@ export const api = {
     await fetch(`${BASE}/api/workspace/init`, { method: 'POST', credentials: 'include' });
   },
 
-  async listAnalyses(q?: string, mediaType?: 'image' | 'video'): Promise<{ items: AnalysisSummary[]; total: number }> {
+  async listAnalyses(q?: string, mediaType?: MediaType): Promise<{ items: AnalysisSummary[]; total: number }> {
     const params = new URLSearchParams();
     if (q?.trim()) params.set('q', q.trim());
     if (mediaType) params.set('media_type', mediaType);
@@ -49,8 +70,28 @@ export const api = {
     return handleResponse(res);
   },
 
+  async checkTitle(title: string, mediaType: MediaType, excludeId?: string): Promise<TitleCheckResponse> {
+    const params = new URLSearchParams({ title, media_type: mediaType });
+    if (excludeId) params.set('exclude_id', excludeId);
+    const res = await fetch(`${BASE}/api/analyses/check-title?${params.toString()}`, { credentials: 'include' });
+    return handleResponse(res);
+  },
+
   async getAnalysis(id: string): Promise<AnalysisDetail> {
     const res = await fetch(`${BASE}/api/analyses/${id}`, { credentials: 'include' });
+    return handleResponse(res);
+  },
+
+  async getRevisions(id: string): Promise<RevisionsResponse> {
+    const res = await fetch(`${BASE}/api/analyses/${id}/revisions`, { credentials: 'include' });
+    return handleResponse(res);
+  },
+
+  async reanalyze(id: string): Promise<ReanalyzeResponse> {
+    const res = await fetch(`${BASE}/api/analyses/${id}/reanalyze`, {
+      method: 'POST',
+      credentials: 'include',
+    });
     return handleResponse(res);
   },
 
@@ -72,10 +113,11 @@ export const api = {
     return handleResponse(res);
   },
 
-  async analyzeImage(file: File, signal?: AbortSignal): Promise<AnalysisDetail> {
+  async analyzeImage(file: File, signal?: AbortSignal, customTitle?: string): Promise<AnalysisDetail> {
     const form = new FormData();
     form.append('file', file);
-    const res = await fetch(`${BASE}/api/analysis/image`, {
+    const qs = customTitle?.trim() ? `?title=${encodeURIComponent(customTitle.trim())}` : '';
+    const res = await fetch(`${BASE}/api/analysis/image${qs}`, {
       method: 'POST',
       credentials: 'include',
       body: form,
@@ -84,10 +126,11 @@ export const api = {
     return handleResponse(res);
   },
 
-  async analyzeVideo(file: File, signal?: AbortSignal): Promise<JobStatus> {
+  async analyzeVideo(file: File, signal?: AbortSignal, customTitle?: string): Promise<JobStatus> {
     const form = new FormData();
     form.append('file', file);
-    const res = await fetch(`${BASE}/api/analysis/video`, {
+    const qs = customTitle?.trim() ? `?title=${encodeURIComponent(customTitle.trim())}` : '';
+    const res = await fetch(`${BASE}/api/analysis/video${qs}`, {
       method: 'POST',
       credentials: 'include',
       body: form,

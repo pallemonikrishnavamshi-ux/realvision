@@ -9,9 +9,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { api } from '../services/api';
+import { api, DuplicateTitleApiError } from '../services/api';
 import { AnalysisDetail, HealthPayload, MediaType } from '../types';
 import { formatBytes } from '../utils/format';
+import { DuplicateNameModal } from '../components/DuplicateNameModal';
 
 interface HomePageProps {
   health: HealthPayload | null;
@@ -25,6 +26,13 @@ const VIDEO_ACCEPT = '.mp4,.mov,.avi,.mkv,.webm';
 export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePageProps) {
   const [mode, setMode] = useState<MediaType>('image');
   const [file, setFile] = useState<File | null>(null);
+  const [customTitle, setCustomTitle] = useState('');
+  const [dupModal, setDupModal] = useState<{
+    open: boolean;
+    message: string;
+    attempted: string;
+    suggestions: string[];
+  }>({ open: false, message: '', attempted: '', suggestions: [] });
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [meta, setMeta] = useState<{ dims?: string; duration?: number }>({});
   const [dragActive, setDragActive] = useState(false);
@@ -54,6 +62,7 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
   const clearSelection = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setFile(null);
+    setCustomTitle('');
     setPreviewUrl(null);
     setMeta({});
     setError(null);
@@ -136,13 +145,14 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
     setStage('');
   };
 
-  const runAnalysis = async () => {
+  const runAnalysis = async (titleOverride?: string) => {
     if (!file) return;
     if (mode === 'video' && meta.duration && meta.duration > maxVidSec) {
       setError(`Video duration (${meta.duration.toFixed(1)}s) exceeds the ${maxVidSec}s maximum.`);
       return;
     }
 
+    const titleToUse = (titleOverride ?? customTitle).trim() || undefined;
     setError(null);
     setSubmitting(true);
     setProgress(mode === 'image' ? 25 : 8);
@@ -157,14 +167,14 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
 
     try {
       if (mode === 'image') {
-        const result = await api.analyzeImage(file, controller.signal);
+        const result = await api.analyzeImage(file, controller.signal, titleToUse);
         setProgress(100);
         setStage('Completed');
         onAnalysisCreated(result);
         await onHistoryRefresh();
         navigate(`/analysis/${result.id}`);
       } else {
-        const job = await api.analyzeVideo(file, controller.signal);
+        const job = await api.analyzeVideo(file, controller.signal, titleToUse);
         setProgress(job.progress || 10);
         setStage(job.stage || 'Queued for frame extraction…');
         await onHistoryRefresh();
@@ -201,6 +211,15 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
       setSubmitting(false);
       setProgress(0);
       setStage('');
+      if (err instanceof DuplicateTitleApiError) {
+        setDupModal({
+          open: true,
+          message: err.message,
+          attempted: titleToUse || customTitle || file.name,
+          suggestions: err.suggestions,
+        });
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Analysis request failed.');
     }
   };
@@ -322,6 +341,21 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
                     Samples ~{Math.max(1, Math.ceil((meta.duration || 0) * sampleFps))} frame(s) at {sampleFps} fps on CPU.
                   </p>
                 )}
+                <div className="pt-2">
+                  <label htmlFor="custom-analysis-title" className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                    Analysis Name <span className="font-normal text-slate-400">(optional — auto-numbered if blank)</span>
+                  </label>
+                  <input
+                    id="custom-analysis-title"
+                    type="text"
+                    maxLength={200}
+                    disabled={submitting}
+                    value={customTitle}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    placeholder="e.g. College Test"
+                    className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#4F46E5] focus:outline-none focus:ring-1 focus:ring-[#4F46E5] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -371,7 +405,7 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
           <button
             type="button"
             disabled={!file || submitting}
-            onClick={runAnalysis}
+            onClick={() => runAnalysis()}
             className="inline-flex shrink-0 items-center gap-2 rounded-md bg-[#4F46E5] px-4 py-2 text-[13px] font-medium text-white shadow-sm transition-colors hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-45"
           >
             {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -379,6 +413,21 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
           </button>
         </div>
       </div>
+
+      <DuplicateNameModal
+        key={dupModal.attempted}
+        open={dupModal.open}
+        message={dupModal.message}
+        attemptedTitle={dupModal.attempted}
+        suggestions={dupModal.suggestions}
+        busy={submitting}
+        onCancel={() => setDupModal((d) => ({ ...d, open: false }))}
+        onSelect={async (newTitle) => {
+          setCustomTitle(newTitle);
+          setDupModal((d) => ({ ...d, open: false }));
+          await runAnalysis(newTitle);
+        }}
+      />
 
       <p className="mt-5 max-w-lg text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
         TRUEPIXEL combines pretrained neural detectors with Error Level Analysis, 2D FFT, and EXIF inspection.

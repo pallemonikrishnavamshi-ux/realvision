@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-26T22:48:03.720883+00:00",
+  "generated_at": "2026-12-26T23:15:40.802951+00:00",
   "dataset": "garystafford/deepfake-audio-detection (CC-BY-4.0, 30 real + 30 fake)",
   "models": [
     {
@@ -119,6 +119,86 @@
       "load_time_s": 21.48,
       "mean_real_score": 0.5808,
       "mean_fake_score": 0.5994
+    },
+    {
+      "model_id": "HyperMoon/wav2vec2-base-960h-finetuned-deepfake",
+      "architecture": "Wav2Vec2ForSequenceClassification (wav2vec2-base-960h)",
+      "license": "apache-2.0",
+      "parameter_count": 94569090,
+      "model_size_mb": 378.3,
+      "id2label": {
+        "0": "bonafide",
+        "1": "spoof"
+      },
+      "fake_index": 1,
+      "accuracy": 0.4667,
+      "precision": 0.4828,
+      "recall": 0.9333,
+      "f1_score": 0.6364,
+      "roc_auc": 0.3211,
+      "equal_error_rate": 0.6167,
+      "false_positive_rate": 1.0,
+      "false_negative_rate": 0.0667,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            0,
+            30
+          ],
+          [
+            2,
+            28
+          ]
+        ]
+      },
+      "avg_latency_ms": 716.2,
+      "load_time_s": 26.14,
+      "mean_real_score": 0.9999,
+      "mean_fake_score": 0.9468
+    },
+    {
+      "model_id": "SpeechAntiSpoofingBenchmarks/AASIST-L",
+      "architecture": "AASIST-L (Spectro-Temporal Graph Attention)",
+      "license": "mit",
+      "parameter_count": 85306,
+      "model_size_mb": 0.43,
+      "id2label": {
+        "0": "spoof",
+        "1": "bonafide"
+      },
+      "fake_index": 0,
+      "accuracy": 0.4167,
+      "precision": 0.4545,
+      "recall": 0.8333,
+      "f1_score": 0.5882,
+      "roc_auc": 0.5056,
+      "equal_error_rate": 0.5167,
+      "false_positive_rate": 1.0,
+      "false_negative_rate": 0.1667,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            0,
+            30
+          ],
+          [
+            5,
+            25
+          ]
+        ]
+      },
+      "avg_latency_ms": 252.0,
+      "load_time_s": 0.07,
+      "mean_real_score": 0.9739,
+      "mean_fake_score": 0.8077
     }
   ]
 }

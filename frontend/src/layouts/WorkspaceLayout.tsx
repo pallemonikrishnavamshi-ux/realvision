@@ -385,7 +385,7 @@ export function WorkspaceLayout({
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-white dark:bg-[#0F172A]">
-      {/* Brand header */}
+      {/* TOP SECTION: Brand header */}
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-3.5 dark:border-slate-800">
         <Link
           to="/"
@@ -404,8 +404,8 @@ export function WorkspaceLayout({
         </button>
       </div>
 
-      {/* Primary action + Search */}
-      <div className="space-y-2.5 p-3">
+      {/* TOP SECTION: Primary action + Search */}
+      <div className="shrink-0 space-y-2.5 p-3">
         <button
           onClick={() => {
             navigate('/');
@@ -456,60 +456,63 @@ export function WorkspaceLayout({
         </div>
       </div>
 
-      {/* Primary links */}
-      <div className="space-y-0.5 px-3 pb-2">
-        <Link
-          to="/reports"
-          onClick={() => setMobileOpen(false)}
-          className={navLinkClass(location.pathname === '/reports')}
-        >
-          <FileText className="h-4 w-4 shrink-0" />
-          Saved Reports
-        </Link>
-        <Link
-          to="/performance"
-          onClick={() => setMobileOpen(false)}
-          className={navLinkClass(location.pathname === '/performance')}
-        >
-          <BarChart3 className="h-4 w-4 shrink-0" />
-          Model Performance
-        </Link>
-        <Link
-          to="/about"
-          onClick={() => setMobileOpen(false)}
-          className={navLinkClass(location.pathname === '/about')}
-        >
-          <Info className="h-4 w-4 shrink-0" />
-          About System
-        </Link>
-      </div>
+      {/* Primary links moved to bottom fixed section */}
 
       <div className="mx-3 border-t border-slate-200 dark:border-slate-800" />
 
-      {/* Categorized Recent History */}
-      <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3">
+      {/* MIDDLE SCROLLABLE SECTION: Categorized Recent History */}
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
         {renderCategory('image', 'Image Analyses', ImageIcon)}
         {renderCategory('video', 'Video Analyses', Film)}
         {showAudioCategory && renderCategory('audio', 'Audio Analyses', AudioLines)}
       </div>
 
-      {/* Footer */}
-      <div className="shrink-0 border-t border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
-        <div className="flex items-center justify-between">
-          <div>
-            <div className="text-[12px] font-semibold text-slate-700 dark:text-slate-300">
-              Team Null Pointer
-            </div>
-            <div className="text-[11px] text-slate-400">Detect · Localize · Explain · Verify</div>
-          </div>
-          <button
-            onClick={onToggleTheme}
-            className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={dark ? 'Light mode' : 'Dark mode'}
+      {/* BOTTOM FIXED NAVIGATION SECTION */}
+      <div className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A]">
+        <nav className="space-y-0.5 px-3 py-2" aria-label="Secondary navigation">
+          <Link
+            to="/reports"
+            onClick={() => setMobileOpen(false)}
+            className={navLinkClass(location.pathname === '/reports')}
           >
-            {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-          </button>
+            <FileText className="h-4 w-4 shrink-0" />
+            Saved Reports
+          </Link>
+          <Link
+            to="/performance"
+            onClick={() => setMobileOpen(false)}
+            className={navLinkClass(location.pathname === '/performance')}
+          >
+            <BarChart3 className="h-4 w-4 shrink-0" />
+            Model Performance
+          </Link>
+          <Link
+            to="/about"
+            onClick={() => setMobileOpen(false)}
+            className={navLinkClass(location.pathname === '/about')}
+          >
+            <Info className="h-4 w-4 shrink-0" />
+            About System
+          </Link>
+        </nav>
+
+        <div className="border-t border-slate-200 px-3.5 py-2.5 dark:border-slate-800">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-[12px] font-semibold text-slate-700 dark:text-slate-300">
+                Team Null Pointer
+              </div>
+              <div className="text-[11px] text-slate-400">Detect · Localize · Explain · Verify</div>
+            </div>
+            <button
+              onClick={onToggleTheme}
+              className="rounded-md border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={dark ? 'Light mode' : 'Dark mode'}
+            >
+              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+          </div>
         </div>
       </div>
     </div>

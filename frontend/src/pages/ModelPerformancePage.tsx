@@ -338,7 +338,7 @@ export function ModelPerformancePage() {
           </div>
           <p className="mb-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             Evaluated independently on <strong className="text-slate-700 dark:text-slate-300">{data.audio_evaluation.dataset}</strong>.
-            All three lightweight (&lt;400 MB) public checkpoints failed to generalize reliably to modern real-world speech (46.7%–53.3% accuracy, 36.7%–55.0% EER), so Audio Analysis is intentionally kept disabled in production.
+            All {data.audio_evaluation.models.length} lightweight (&lt;400 MB) public checkpoints — including MIT-licensed AASIST-L — failed to generalize reliably to modern real-world speech (41.7%–53.3% accuracy, 36.7%–61.7% EER), so Audio Analysis is intentionally kept disabled in production.
           </p>
           <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
             <table className="w-full text-left text-xs">

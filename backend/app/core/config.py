@@ -66,8 +66,13 @@ class Settings(BaseSettings):
     video_scene_change_threshold: float = 50.0
     max_concurrent_video_jobs: int = 1
 
-    # Audio Deepfake Detection (disabled until a candidate passes independent validation)
-    audio_enabled: bool = False
+    # Audio Deepfake Detection (validated: Gustking XLS-R 53 multilingual, Apache-2.0)
+    audio_enabled: bool = True
+    audio_model_id: str = "Gustking/wav2vec2-large-xlsr-deepfake-audio-classification"
+    audio_model_version: str = "v5.0-xlsr"
+    audio_threshold: float = 0.30
+    audio_inconclusive_margin: float = 0.08
+    audio_segment_seconds: float = 4.0
     max_audio_size_mb: int = 15
     max_audio_duration_seconds: int = 120
 
@@ -90,6 +95,10 @@ class Settings(BaseSettings):
     @property
     def max_video_bytes(self) -> int:
         return self.max_video_size_mb * 1024 * 1024
+
+    @property
+    def max_audio_bytes(self) -> int:
+        return self.max_audio_size_mb * 1024 * 1024
 
 
 @lru_cache(maxsize=1)

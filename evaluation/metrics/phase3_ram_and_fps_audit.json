@@ -46,6 +46,37 @@
       ],
       "rss_mb": 905.2,
       "peak_rss_mb": 961.3
+    },
+    "3_fps": {
+      "frames": 38,
+      "total_time_s": 30.21,
+      "avg_ms_per_frame": 795.0,
+      "flagged_duration_s": 6.0,
+      "inconclusive_duration_s": 0,
+      "segments": [
+        {
+          "start": 0.0,
+          "end": 5.67,
+          "cat": "ai_generated"
+        },
+        {
+          "start": 5.67,
+          "end": 10.67,
+          "cat": "no_anomaly"
+        },
+        {
+          "start": 10.67,
+          "end": 11.0,
+          "cat": "ai_generated"
+        },
+        {
+          "start": 11.0,
+          "end": 12.53,
+          "cat": "no_anomaly"
+        }
+      ],
+      "rss_mb": 902.1,
+      "peak_rss_mb": 927.3
     }
   },
   "deepfake_loaded": true,

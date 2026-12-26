@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
+  AudioLines,
   Film,
   Image as ImageIcon,
   Loader2,
@@ -22,6 +23,7 @@ interface HomePageProps {
 
 const IMAGE_ACCEPT = '.jpg,.jpeg,.png,.webp,.bmp';
 const VIDEO_ACCEPT = '.mp4,.mov,.avi,.mkv,.webm';
+const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.ogg';
 
 export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePageProps) {
   const [mode, setMode] = useState<MediaType>('image');
@@ -50,6 +52,9 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
   const maxVidMb = health?.limits.max_video_size_mb ?? 25;
   const maxVidSec = health?.limits.max_video_duration_seconds ?? 60;
   const sampleFps = health?.limits.video_sample_fps ?? 1;
+  const audioEnabled = Boolean(health?.limits.audio_enabled);
+  const maxAudMb = health?.limits.max_audio_size_mb ?? 15;
+  const maxAudSec = health?.limits.max_audio_duration_seconds ?? 120;
 
   useEffect(() => {
     return () => {
@@ -88,7 +93,7 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
         setError(`Image exceeds the ${maxImgMb} MB limit (${formatBytes(selected.size)}).`);
         return;
       }
-    } else {
+    } else if (mode === 'video') {
       const allowed = VIDEO_ACCEPT.split(',');
       if (!allowed.includes(ext)) {
         setError(`Unsupported video format (${ext || 'unknown'}). Use MP4, MOV, AVI, MKV, or WebM.`);
@@ -96,6 +101,16 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
       }
       if (selected.size > maxVidMb * 1024 * 1024) {
         setError(`Video exceeds the ${maxVidMb} MB limit (${formatBytes(selected.size)}).`);
+        return;
+      }
+    } else {
+      const allowed = AUDIO_ACCEPT.split(',');
+      if (!allowed.includes(ext)) {
+        setError(`Unsupported audio format (${ext || 'unknown'}). Use WAV, MP3, FLAC, M4A, or OGG.`);
+        return;
+      }
+      if (selected.size > maxAudMb * 1024 * 1024) {
+        setError(`Audio exceeds the ${maxAudMb} MB limit (${formatBytes(selected.size)}).`);
         return;
       }
     }
@@ -110,7 +125,7 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
       const img = new Image();
       img.onload = () => setMeta({ dims: `${img.naturalWidth} × ${img.naturalHeight} px` });
       img.src = url;
-    } else {
+    } else if (mode === 'video') {
       const vid = document.createElement('video');
       vid.preload = 'metadata';
       vid.onloadedmetadata = () => {
@@ -123,6 +138,16 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
         }
       };
       vid.src = url;
+    } else {
+      const aud = document.createElement('audio');
+      aud.preload = 'metadata';
+      aud.onloadedmetadata = () => {
+        setMeta({ duration: aud.duration });
+        if (aud.duration > maxAudSec) {
+          setError(`Audio duration (${aud.duration.toFixed(1)}s) exceeds the ${maxAudSec}s limit.`);
+        }
+      };
+      aud.src = url;
     }
   };
 
@@ -151,14 +176,20 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
       setError(`Video duration (${meta.duration.toFixed(1)}s) exceeds the ${maxVidSec}s maximum.`);
       return;
     }
+    if (mode === 'audio' && meta.duration && meta.duration > maxAudSec) {
+      setError(`Audio duration (${meta.duration.toFixed(1)}s) exceeds the ${maxAudSec}s maximum.`);
+      return;
+    }
 
     const titleToUse = (titleOverride ?? customTitle).trim() || undefined;
     setError(null);
     setSubmitting(true);
-    setProgress(mode === 'image' ? 25 : 8);
+    setProgress(mode === 'image' ? 25 : mode === 'audio' ? 25 : 8);
     setStage(
       mode === 'image'
         ? 'Uploading image & running neural detectors + forensic algorithms…'
+        : mode === 'audio'
+        ? 'Decoding audio, generating waveform/spectrogram & running XLS-R detector…'
         : 'Uploading video & validating stream…'
     );
 
@@ -168,6 +199,13 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
     try {
       if (mode === 'image') {
         const result = await api.analyzeImage(file, controller.signal, titleToUse);
+        setProgress(100);
+        setStage('Completed');
+        onAnalysisCreated(result);
+        await onHistoryRefresh();
+        navigate(`/analysis/${result.id}`);
+      } else if (mode === 'audio') {
+        const result = await api.analyzeAudio(file, controller.signal, titleToUse);
         setProgress(100);
         setStage('Completed');
         onAnalysisCreated(result);
@@ -231,18 +269,18 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
           What would you like to verify?
         </h2>
         <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-          Discover the evidence behind your images and videos.
+          Discover the evidence behind your images, videos{audioEnabled ? ', and audio' : ''}.
         </p>
       </div>
 
       <div className="w-full rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
         {/* Mode Switch */}
-        <div className="mb-4 grid grid-cols-2 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900">
+        <div className={`mb-4 grid rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900 ${audioEnabled ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <button
             type="button"
             onClick={() => switchMode('image')}
             disabled={submitting}
-            className={`flex items-center justify-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition-colors ${
+            className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[13px] font-medium transition-colors ${
               mode === 'image'
                 ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100'
                 : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -255,7 +293,7 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
             type="button"
             onClick={() => switchMode('video')}
             disabled={submitting}
-            className={`flex items-center justify-center gap-2 rounded-md py-1.5 text-[13px] font-medium transition-colors ${
+            className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[13px] font-medium transition-colors ${
               mode === 'video'
                 ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100'
                 : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -264,6 +302,21 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
             <Film className="h-4 w-4" />
             Video Analysis
           </button>
+          {audioEnabled && (
+            <button
+              type="button"
+              onClick={() => switchMode('audio')}
+              disabled={submitting}
+              className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[13px] font-medium transition-colors ${
+                mode === 'audio'
+                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <AudioLines className="h-4 w-4" />
+              Audio Analysis
+            </button>
+          )}
         </div>
 
         {/* Dropzone / Preview */}
@@ -294,12 +347,14 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
             <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
               {mode === 'image'
                 ? `JPG, PNG, WebP, or BMP · Up to ${maxImgMb} MB`
+                : mode === 'audio'
+                ? `WAV, MP3, FLAC, M4A, or OGG · Up to ${maxAudMb} MB · Max ${maxAudSec}s (4s segments, XLS-R 53)`
                 : `MP4, MOV, AVI, MKV, or WebM · Up to ${maxVidMb} MB · Max ${maxVidSec}s (${sampleFps} fps sampling)`}
             </p>
             <input
               ref={inputRef}
               type="file"
-              accept={mode === 'image' ? IMAGE_ACCEPT : VIDEO_ACCEPT}
+              accept={mode === 'image' ? IMAGE_ACCEPT : mode === 'audio' ? AUDIO_ACCEPT : VIDEO_ACCEPT}
               className="hidden"
               onChange={(e) => {
                 const f = e.target.files?.[0];
@@ -310,9 +365,11 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
         ) : (
           <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 dark:border-slate-700 dark:bg-slate-900/60">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <div className="relative h-28 w-full shrink-0 overflow-hidden rounded-md border border-slate-200 bg-slate-100 sm:w-40 dark:border-slate-700 dark:bg-slate-800">
+              <div className={`relative w-full shrink-0 overflow-hidden rounded-md border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800 ${mode === 'audio' ? 'flex items-center justify-center p-2 sm:w-56' : 'h-28 sm:w-40'}`}>
                 {mode === 'image' && previewUrl ? (
                   <img src={previewUrl} alt="Selected preview" className="h-full w-full object-cover" />
+                ) : mode === 'audio' && previewUrl ? (
+                  <audio src={previewUrl} controls className="w-full" />
                 ) : previewUrl ? (
                   <video src={previewUrl} className="h-full w-full object-cover" muted controls />
                 ) : null}

@@ -322,3 +322,40 @@ def test_rename_duplicate_conflict_and_revision_history(client: TestClient):
         db.commit()
     finally:
         db.close()
+
+
+def test_audio_pipeline_validation_and_vad(client: TestClient):
+    import numpy as np
+    from app.audio.pipeline import (
+        analyze_speech_activity,
+        render_spectrogram_png,
+        render_waveform_png,
+    )
+    from app.core.security import verify_audio_signature
+
+    # Reject invalid extension & fake content
+    assert client.post("/api/analysis/audio", files={"file": ("bad.exe", b"MZ1234567890123", "application/octet-stream")}).status_code == 400
+    assert client.post("/api/analysis/audio", files={"file": ("fake.wav", b"not really a wav file!!", "audio/wav")}).status_code == 400
+    assert client.post("/api/analysis/audio", files={"file": ("empty.mp3", b"", "audio/mpeg")}).status_code == 400
+
+    # Valid signatures recognized
+    assert verify_audio_signature(b"RIFF\x24\x00\x00\x00WAVEfmt ") == "wav"
+    assert verify_audio_signature(b"fLaC\x00\x00\x00\x22\x10\x00\x10\x00") == "flac"
+    assert verify_audio_signature(b"ID3\x03\x00\x00\x00\x00\x00\x10\x00\x00") == "mp3"
+    assert verify_audio_signature(b"OggS\x00\x02\x00\x00\x00\x00\x00\x00") == "ogg"
+
+    # Speech activity rejects silence & pure sine tone
+    sr = 16000
+    silence = np.zeros(sr * 3, dtype=np.float32)
+    assert analyze_speech_activity(silence, sr)["has_sufficient_speech"] is False
+
+    tone = (0.3 * np.sin(2 * np.pi * 440 * np.arange(sr * 3) / sr)).astype(np.float32)
+    assert analyze_speech_activity(tone, sr)["has_sufficient_speech"] is False
+
+    # Modulated waveform passes VAD & renders genuine PNGs
+    t = np.arange(sr * 3) / sr
+    mod = (0.25 * (0.5 + 0.5 * np.sin(2 * np.pi * 4 * t)) * np.sin(2 * np.pi * (220 + 80 * np.sin(2 * np.pi * 2 * t)) * t)).astype(np.float32)
+    wf_png = render_waveform_png(mod)
+    sp_png = render_spectrogram_png(mod, sr)
+    assert wf_png.startswith(b"\x89PNG") and len(wf_png) > 500
+    assert sp_png.startswith(b"\x89PNG") and len(sp_png) > 500

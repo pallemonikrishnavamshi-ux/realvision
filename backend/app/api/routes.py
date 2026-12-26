@@ -26,10 +26,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import (
+    ALLOWED_AUDIO_EXTENSIONS,
     ALLOWED_IMAGE_EXTENSIONS,
     ALLOWED_VIDEO_EXTENSIONS,
     get_or_create_workspace_id,
     require_workspace_id,
+    verify_audio_signature,
     verify_image_signature,
     verify_video_signature,
 )
@@ -51,6 +53,7 @@ from app.services.analysis_service import (
     enqueue_video_analysis,
     get_revision_history,
     reanalyze_session,
+    run_audio_analysis,
     run_image_analysis,
     to_detail_dto,
     to_summary_dto,
@@ -97,7 +100,11 @@ def health_models() -> Dict[str, Any]:
 
 @router.get("/api/models", tags=["Models"])
 def list_models() -> Dict[str, Any]:
-    return {"models": model_registry.get_models_info()}
+    from app.audio.pipeline import get_audio_model_info
+    models = list(model_registry.get_models_info())
+    if get_settings().audio_enabled:
+        models.append(get_audio_model_info())
+    return {"models": models}
 
 
 @router.get("/api/models/performance", tags=["Models"])
@@ -106,9 +113,13 @@ def get_model_performance() -> Dict[str, Any]:
     Returns genuine evaluation metrics loaded strictly from saved JSON artifacts
     in `evaluation/metrics/`. Never fabricates scores.
     """
+    from app.audio.pipeline import get_audio_model_info
+
     settings = get_settings()
     metrics_dir = Path(settings.eval_metrics_dir)
-    models_info = model_registry.get_models_info()
+    models_info = list(model_registry.get_models_info())
+    if settings.audio_enabled:
+        models_info.append(get_audio_model_info())
 
     audio_artifact = metrics_dir / "audio_model_comparison.json"
     audio_eval = None
@@ -126,12 +137,21 @@ def get_model_performance() -> Dict[str, Any]:
         except Exception as exc:
             logger.warning("Failed to read RAM audit artifact: %s", exc)
 
+    audio_cal_artifact = metrics_dir / "gustking_xlsr_calibration.json"
+    audio_cal = None
+    if audio_cal_artifact.exists():
+        try:
+            audio_cal = json.loads(audio_cal_artifact.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("Failed to read audio calibration artifact: %s", exc)
+
     artifact_path = metrics_dir / "latest_evaluation.json"
     if artifact_path.exists():
         try:
             data = json.loads(artifact_path.read_text(encoding="utf-8"))
             data["live_models"] = models_info
             data["audio_evaluation"] = audio_eval
+            data["audio_calibration"] = audio_cal
             data["ram_audit"] = ram_audit
             return data
         except Exception as exc:
@@ -309,6 +329,82 @@ async def analyze_video(
         error_message=session.error_message,
         analysis=to_detail_dto(session, db=db),
     )
+
+
+@router.post(
+    "/api/analysis/audio",
+    response_model=AnalysisDetailDTO,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Analysis"],
+)
+async def analyze_audio(
+    request: Request,
+    response: Response,
+    file: UploadFile = File(...),
+    title: Optional[str] = Query(default=None, max_length=200),
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    if not settings.audio_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Audio deepfake detection is currently disabled.",
+        )
+    ws_id, _ = get_or_create_workspace_id(request, response)
+
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_AUDIO_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported audio format '{ext}'. Allowed: {', '.join(sorted(ALLOWED_AUDIO_EXTENSIONS))}.",
+        )
+
+    raw = await file.read(settings.max_audio_bytes + 1)
+    if len(raw) == 0:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded audio file is empty.")
+    if len(raw) > settings.max_audio_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Audio exceeds maximum size of {settings.max_audio_size_mb} MB.",
+        )
+
+    if verify_audio_signature(raw) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File content does not match a valid audio signature (WAV, MP3, FLAC, M4A, or OGG).",
+        )
+
+    try:
+        session = run_audio_analysis(
+            db=db,
+            workspace_id=ws_id,
+            original_filename=file.filename or "audio.wav",
+            content_type=file.content_type or "audio/wav",
+            raw_bytes=raw,
+            custom_title=title,
+        )
+    except DuplicateTitleError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "DUPLICATE_TITLE", "message": DUPLICATE_TITLE_MESSAGE, "suggestions": exc.suggestions},
+        ) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        existing = get_existing_norm_titles(db, ws_id)
+        suggestions = suggest_available_titles(title or file.filename or "Audio", "audio", existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "DUPLICATE_TITLE", "message": DUPLICATE_TITLE_MESSAGE, "suggestions": suggestions},
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if session.status == "failed":
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=session.error_message or "Audio inference failed.",
+        )
+    return to_detail_dto(session, db=db)
 
 
 @router.get("/api/jobs/{job_id}", response_model=JobStatusDTO, tags=["Analysis"])

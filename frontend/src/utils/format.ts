@@ -74,6 +74,13 @@ export function verdictMeta(verdict: string | null | undefined): {
         badgeClass: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
         dotClass: 'bg-amber-500',
       };
+    case 'insufficient_speech':
+      return {
+        label: 'Insufficient Speech',
+        shortLabel: 'No Speech',
+        badgeClass: 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+        dotClass: 'bg-slate-400',
+      };
     case 'no_detected_anomaly':
     case 'no_anomaly':
     case 'no_anomaly_detected':

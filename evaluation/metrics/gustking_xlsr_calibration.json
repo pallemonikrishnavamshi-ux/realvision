@@ -1,0 +1,142 @@
+{
+  "generated_at": "2026-12-26T23:31:31.197827+00:00",
+  "model_id": "Gustking/wav2vec2-large-xlsr-deepfake-audio-classification",
+  "dataset": "garystafford/deepfake-audio-detection",
+  "parameter_count": 315701634,
+  "load_time_s": 9.76,
+  "avg_latency_ms": 1721.8,
+  "split_method": "group-disjoint by filename prefix (zero speaker/source overlap)",
+  "selected_threshold": 0.18,
+  "validation": {
+    "default_0.50": {
+      "threshold": 0.5,
+      "accuracy": 0.6667,
+      "balanced_accuracy": 0.6667,
+      "precision": 0.6786,
+      "recall": 0.6333,
+      "specificity": 0.7,
+      "f1_score": 0.6552,
+      "roc_auc": 0.7544,
+      "equal_error_rate": 0.3,
+      "false_positive_rate": 0.3,
+      "false_negative_rate": 0.3667,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            21,
+            9
+          ],
+          [
+            11,
+            19
+          ]
+        ]
+      }
+    },
+    "tuned": {
+      "threshold": 0.18,
+      "accuracy": 0.75,
+      "balanced_accuracy": 0.75,
+      "precision": 0.6923,
+      "recall": 0.9,
+      "specificity": 0.6,
+      "f1_score": 0.7826,
+      "roc_auc": 0.7544,
+      "equal_error_rate": 0.3,
+      "false_positive_rate": 0.4,
+      "false_negative_rate": 0.1,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            18,
+            12
+          ],
+          [
+            3,
+            27
+          ]
+        ]
+      }
+    }
+  },
+  "test": {
+    "default_0.50": {
+      "threshold": 0.5,
+      "accuracy": 0.6667,
+      "balanced_accuracy": 0.6667,
+      "precision": 0.7273,
+      "recall": 0.5333,
+      "specificity": 0.8,
+      "f1_score": 0.6154,
+      "roc_auc": 0.8444,
+      "equal_error_rate": 0.2,
+      "false_positive_rate": 0.2,
+      "false_negative_rate": 0.4667,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            24,
+            6
+          ],
+          [
+            14,
+            16
+          ]
+        ]
+      }
+    },
+    "tuned": {
+      "threshold": 0.18,
+      "accuracy": 0.7667,
+      "balanced_accuracy": 0.7667,
+      "precision": 0.7105,
+      "recall": 0.9,
+      "specificity": 0.6333,
+      "f1_score": 0.7941,
+      "roc_auc": 0.8444,
+      "equal_error_rate": 0.2,
+      "false_positive_rate": 0.3667,
+      "false_negative_rate": 0.1,
+      "confusion_matrix": {
+        "labels": [
+          "Real Speech (0)",
+          "Synthetic Speech (1)"
+        ],
+        "matrix": [
+          [
+            19,
+            11
+          ],
+          [
+            3,
+            27
+          ]
+        ]
+      }
+    }
+  },
+  "format_roundtrip": {
+    "real": {
+      "wav": 0.0709,
+      "mp3": 0.0712,
+      "m4a": 0.0724
+    },
+    "fake": {
+      "wav": 0.3266,
+      "mp3": 0.1878,
+      "m4a": 0.3492
+    }
+  }
+}

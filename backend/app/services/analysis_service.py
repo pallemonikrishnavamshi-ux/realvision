@@ -922,8 +922,281 @@ def reanalyze_session(
             revision_number=next_rev,
             root_title=root_title,
         )
+    elif source_session.media_type == "audio":
+        return run_audio_analysis(
+            db=db,
+            workspace_id=workspace_id,
+            original_filename=source_session.original_filename,
+            content_type=source_session.media_mime_type or "audio/wav",
+            raw_bytes=raw_bytes,
+            parent_analysis_id=source_session.id,
+            root_analysis_id=root_id,
+            revision_number=next_rev,
+            root_title=root_title,
+        )
     else:
         raise ValueError(f"Re-analysis is not yet available for media type '{source_session.media_type}'.")
+
+
+def run_audio_analysis(
+    db: Session,
+    workspace_id: str,
+    original_filename: str,
+    content_type: str,
+    raw_bytes: bytes,
+    custom_title: Optional[str] = None,
+    parent_analysis_id: Optional[str] = None,
+    root_analysis_id: Optional[str] = None,
+    revision_number: int = 1,
+    root_title: Optional[str] = None,
+) -> AnalysisSession:
+    """Run genuine XLS-R audio deepfake detection + speech/silence check + waveform/spectrogram."""
+    from app.audio.pipeline import (
+        analyze_speech_activity,
+        decode_audio_to_16k_mono,
+        predict_audio_segments,
+        render_spectrogram_png,
+        render_waveform_png,
+    )
+
+    settings = get_settings()
+    safe_orig = sanitize_filename(original_filename)
+    analysis_id = uuid.uuid4().hex
+    storage_key = f"{workspace_id}/{analysis_id}/{generate_safe_storage_name(safe_orig)}"
+
+    title = _resolve_upload_title(
+        db=db,
+        workspace_id=workspace_id,
+        media_type="audio",
+        safe_orig=safe_orig,
+        custom_title=custom_title,
+        fallback_label="Audio Analysis",
+        root_analysis_id=root_analysis_id,
+        revision_number=revision_number,
+        root_title=root_title,
+    )
+
+    tmp_path = Path(settings.tmp_dir) / f"{analysis_id}_{generate_safe_storage_name(safe_orig)}"
+    tmp_path.write_bytes(raw_bytes)
+    try:
+        wav, ameta = decode_audio_to_16k_mono(tmp_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+    if ameta["duration_s"] > settings.max_audio_duration_seconds:
+        tmp_path.unlink(missing_ok=True)
+        raise ValueError(
+            f"Audio duration ({ameta['duration_s']:.1f}s) exceeds the maximum allowed "
+            f"{settings.max_audio_duration_seconds} seconds."
+        )
+
+    storage_service.save_file(storage_key, tmp_path)
+    tmp_path.unlink(missing_ok=True)
+
+    vad = analyze_speech_activity(wav, sr=ameta["analysis_sample_rate"])
+    session = AnalysisSession(
+        id=analysis_id,
+        workspace_id=workspace_id,
+        title=title,
+        normalized_title=normalize_title(title),
+        media_type="audio",
+        original_filename=safe_orig,
+        media_storage_key=storage_key,
+        media_mime_type=content_type or f"audio/{ameta['format'].lower()}",
+        file_size_bytes=len(raw_bytes),
+        metadata_json={**ameta, "speech_activity": vad},
+        parent_analysis_id=parent_analysis_id,
+        root_analysis_id=root_analysis_id or analysis_id,
+        revision_number=max(1, revision_number),
+        status="processing",
+        progress=25,
+        progress_stage="Generating waveform & spectrogram…",
+    )
+    db.add(session)
+    db.commit()
+    db.refresh(session)
+
+    try:
+        # Genuine audio visualizations (waveform & log-magnitude spectrogram)
+        wf_bytes = render_waveform_png(wav)
+        k_wf = f"{workspace_id}/{analysis_id}/audio_waveform.png"
+        storage_service.save_bytes(k_wf, wf_bytes)
+        db.add(
+            ForensicEvidence(
+                analysis_id=session.id,
+                evidence_type="audio_waveform",
+                label="Audio Waveform (Mono 16 kHz)",
+                measurements={"duration_s": ameta["duration_s"], "rms": vad["rms"], "peak": vad["peak"]},
+                visualization_key=k_wf,
+                explanation=(
+                    "Time-domain amplitude envelope of the decoded mono audio signal. "
+                    "Visualized for inspection only; waveform shape alone does not prove synthetic speech."
+                ),
+            )
+        )
+
+        sp_bytes = render_spectrogram_png(wav, sr=ameta["analysis_sample_rate"])
+        k_sp = f"{workspace_id}/{analysis_id}/audio_spectrogram.png"
+        storage_service.save_bytes(k_sp, sp_bytes)
+        db.add(
+            ForensicEvidence(
+                analysis_id=session.id,
+                evidence_type="audio_spectrogram",
+                label="Log-Magnitude STFT Spectrogram",
+                measurements={"sample_rate": ameta["analysis_sample_rate"], "spectral_flatness": vad["spectral_flatness"]},
+                visualization_key=k_sp,
+                explanation=(
+                    "Short-time Fourier transform log-magnitude frequency view across time. "
+                    "Visualized as supporting forensic context only; not conclusive proof of voice cloning."
+                ),
+            )
+        )
+
+        if not vad["has_sufficient_speech"]:
+            # Never classify silence, pure tones, or broadband noise as authentic speech
+            db.add(
+                AnalysisResult(
+                    analysis_id=session.id,
+                    task="audio_deepfake",
+                    model_name="Wav2Vec2-Large XLS-R Audio Deepfake Detector",
+                    model_version=settings.audio_model_version,
+                    status="not_applicable",
+                    prediction="insufficient_speech",
+                    confidence=None,
+                    threshold=settings.audio_threshold,
+                    inference_duration_ms=None,
+                    result_data={"model_id": settings.audio_model_id, "speech_activity": vad},
+                )
+            )
+            db.add(
+                VideoSegment(
+                    analysis_id=session.id,
+                    start_time_s=0.0,
+                    end_time_s=round(ameta["duration_s"], 2),
+                    category="not_analyzed",
+                    frame_count=1,
+                    avg_ai_score=None,
+                    avg_deepfake_score=None,
+                    max_score=None,
+                    representative_timestamp_s=0.0,
+                    notes=vad["reason"],
+                )
+            )
+            session.summary_verdict = "insufficient_speech"
+            session.summary_confidence = None
+            session.explanation_json = {
+                "verdict": "insufficient_speech",
+                "headline": "Insufficient Speech or Unsupported Audio Content",
+                "what": [vad["reason"], "Synthetic speech inference was skipped to avoid false classifications."],
+                "why": [
+                    f"Measured RMS energy: {vad['rms']:.5f}, active frames: {vad['active_frame_ratio'] * 100:.1f}%, spectral flatness: {vad['spectral_flatness']:.3f}.",
+                ],
+                "where": "Inspect the waveform and spectrogram below to confirm the recording contains clear speech.",
+                "limitations": [
+                    "Silence, music-only tracks, pure tones, and broadband noise cannot be classified as authentic or synthetic human speech.",
+                ],
+                "confidence_note": "No detector score was produced because speech activity checks did not pass.",
+                "summary_score": None,
+            }
+            session.status = "completed"
+            session.progress = 100
+            session.progress_stage = "Completed"
+            session.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(session)
+            return session
+
+        # Run genuine XLS-R segmented inference
+        audio_res, seg_records = predict_audio_segments(wav, sr=ameta["analysis_sample_rate"])
+        db.add(AnalysisResult(analysis_id=session.id, **audio_res))
+        if audio_res["status"] == "unavailable":
+            session.status = "failed"
+            session.progress = 0
+            session.progress_stage = "Audio model unavailable"
+            session.error_message = audio_res["result_data"].get("error") or "Audio detector could not be loaded."
+            db.commit()
+            db.refresh(session)
+            return session
+
+        susp_dur = 0.0
+        inc_dur = 0.0
+        no_anom_dur = 0.0
+        for sr_row in seg_records:
+            length = max(0.0, float(sr_row["end_time_s"]) - float(sr_row["start_time_s"]))
+            if sr_row["category"] == "ai_generated":
+                susp_dur += length
+            elif sr_row["category"] == "inconclusive":
+                inc_dur += length
+            elif sr_row["category"] == "no_anomaly":
+                no_anom_dur += length
+            db.add(VideoSegment(analysis_id=session.id, **sr_row))
+
+        pred = audio_res["prediction"]
+        mean_sc = audio_res["result_data"].get("mean_fake_probability")
+        peak_sc = audio_res["result_data"].get("max_fake_probability")
+        if pred == "potential_ai_generated":
+            verdict = "potential_ai_generated"
+            headline = "Potential AI-Generated or Synthetic Speech Detected"
+        elif pred == "inconclusive":
+            verdict = "inconclusive"
+            headline = "Inconclusive — Borderline Synthetic Speech Scores"
+        elif pred == "insufficient_speech":
+            verdict = "insufficient_speech"
+            headline = "Insufficient Speech Detected"
+        else:
+            verdict = "no_detected_anomaly"
+            headline = "No Strong Synthetic Speech Anomaly Detected"
+
+        session.metadata_json = {
+            **ameta,
+            "speech_activity": vad,
+            "segments_analyzed": audio_res["result_data"].get("segments_analyzed", 0),
+            "suspicious_duration_s": round(susp_dur, 2),
+            "inconclusive_duration_s": round(inc_dur, 2),
+            "no_anomaly_duration_s": round(no_anom_dur, 2),
+            "avg_audio_score": mean_sc,
+            "peak_audio_score": peak_sc,
+        }
+        session.summary_verdict = verdict
+        session.summary_confidence = audio_res["confidence"]
+        session.explanation_json = {
+            "verdict": verdict,
+            "headline": headline,
+            "what": [
+                f"Analyzed {audio_res['result_data'].get('segments_analyzed', 0)} active {settings.audio_segment_seconds:.0f}s speech segment(s) across {ameta['duration_s']:.1f}s ({ameta['format']}, decoded via {ameta['decoder']}).",
+                f"Mean synthetic speech detector score: {mean_sc * 100:.1f}% (peak segment: {peak_sc * 100:.1f}%, threshold: {settings.audio_threshold:.2f})." if mean_sc is not None else "No active speech segments scored.",
+            ],
+            "why": [
+                "Model: Gustking/wav2vec2-large-xlsr-deepfake-audio-classification (Apache-2.0, XLS-R 53 multilingual, verified id2label 0=real, 1=fake).",
+                f"Active audio coverage: {vad['active_frame_ratio'] * 100:.1f}% active frames; est. flagged={susp_dur:.1f}s, inconclusive={inc_dur:.1f}s, low-anomaly={no_anom_dur:.1f}s.",
+            ],
+            "where": "Use the clickable segment timeline below to jump the audio player directly to any timestamp.",
+            "limitations": [
+                "Detector scores are statistical indicators — they do NOT conclusively prove speaker identity, authenticity, or the specific cloning platform used.",
+                "Heavy background music, extreme compression, or non-English dialects (e.g., Telugu/Hindi) have NOT been independently benchmarked at scale and may yield higher error rates.",
+                "Segment-level timestamps depend on 4-second non-overlapping analysis windows and are approximate.",
+            ],
+            "confidence_note": "Mean detector score is NOT the percentage of audio duration that is fake.",
+            "summary_score": audio_res["confidence"],
+        }
+        session.status = "completed"
+        session.progress = 100
+        session.progress_stage = "Completed"
+        session.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(session)
+        return session
+
+    except Exception as exc:
+        logger.exception("Audio analysis failed for %s: %s", analysis_id, exc)
+        session.status = "failed"
+        session.progress = 0
+        session.progress_stage = "Failed"
+        session.error_message = str(exc)
+        db.commit()
+        db.refresh(session)
+        return session
 
 
 def get_revision_history(

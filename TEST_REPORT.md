@@ -159,3 +159,20 @@ Artifacts: [video_ar_full_comparison.json](evaluation/metrics/video_ar_full_comp
   - `backend/data/backup_before_master_v5_20261227_035608/truepixel.db`
 - **Live migration & API verification:** Verified via server restart & live check (non-destructive migration adds `normalized_title`, `parent_analysis_id`, `root_analysis_id`, `revision_number`, and deduplicates historical collisions without data loss).
 - **Audio feasibility blocker verified:** 3 lightweight HF models scored `46.7%–53.3%` on 60 independent modern clips (`garystafford/deepfake-audio-detection`); Audio Analysis remains disabled (`audio_enabled=False`).
+
+
+---
+
+## v5.0 Audio Deepfake Detection & Full Verification (2026-12-27)
+
+- **Backend pytest (`pytest backend\tests -v`):** **11 passed in 5.31s** (includes audio signature validation, Hann-windowed VAD silence & 440 Hz tone rejection, waveform & spectrogram PNG generation).
+- **Frontend build (`tsc -b && vite build`):** **PASS** (`3.70s`, JS `305.24 kB` / `82.56 kB` gzip, CSS `34.06 kB` / `6.51 kB` gzip).
+- **Static React Hooks check:** **PASS** (zero hooks after conditional returns).
+- **Live End-to-End Audio Verification (`scripts/verify_audio_live.py`, disposable workspace):**
+  - `/health` → `audio_enabled: true`
+  - Real speech FLAC (`yt_0000_p2_part_167.flac`) → `no_detected_anomaly` (`score=0.1124`, `segs=2`, PDF `151,852 B`)
+  - Synthetic speech FLAC (`el_0001_c_part_002.flac`) → `potential_ai_generated` (`score=0.8853`, `segs=1`, PDF `131,267 B`)
+  - Silent WAV → `insufficient_speech` (`score=None`)
+  - Audio Re-analyze → `Rev 2` (`Live Real Audio (Rev 2)`, `total_revs=2`)
+  - `/api/models` → `3` active models (`ai_generated`, `facial_deepfake`, `audio_deepfake`)
+  - Cleanup → exact **8** original DB rows preserved.

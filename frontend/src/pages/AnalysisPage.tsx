@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AlertCircle,
+  AudioLines,
   Check,
   Download,
   Film,
@@ -95,10 +96,12 @@ export function AnalysisPage({
   const [heatmapSource, setHeatmapSource] = useState<'ai' | 'face'>('ai');
   const [overlayOpacity, setOverlayOpacity] = useState(0.5);
 
-  // Video player seeking
+  // Video/Audio player seeking
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [activeSegId, setActiveSegId] = useState<string | null>(null);
   const [showSegHeatmap, setShowSegHeatmap] = useState(false);
+  const [audioVisualTab, setAudioVisualTab] = useState<'waveform' | 'spectrogram'>('waveform');
 
   // Missing media fallback state (legacy records or deleted artifacts)
   const [mediaError, setMediaError] = useState(false);
@@ -212,7 +215,8 @@ export function AnalysisPage({
 
   const durationBreakdown = useMemo(
     () =>
-      data?.media_type === 'video' && (safeVideoSegments.length > 0 || totalDuration > 0)
+      (data?.media_type === 'video' || data?.media_type === 'audio') &&
+      (safeVideoSegments.length > 0 || totalDuration > 0)
         ? computeVideoDurationBreakdown(safeVideoSegments, totalDuration)
         : [],
     [data?.media_type, safeVideoSegments, totalDuration]
@@ -220,9 +224,14 @@ export function AnalysisPage({
 
   const seekTo = (seg: VideoSegment) => {
     setActiveSegId(seg.id);
+    const target = Math.max(0, seg.representative_timestamp_s ?? seg.start_time_s);
     if (videoRef.current) {
-      videoRef.current.currentTime = Math.max(0, seg.representative_timestamp_s ?? seg.start_time_s);
+      videoRef.current.currentTime = target;
       videoRef.current.pause();
+    }
+    if (audioRef.current) {
+      audioRef.current.currentTime = Math.max(0, seg.start_time_s);
+      audioRef.current.pause();
     }
   };
 
@@ -366,7 +375,7 @@ export function AnalysisPage({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                {data.media_type === 'video' ? <Film className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
+                {data.media_type === 'video' ? <Film className="h-3 w-3" /> : data.media_type === 'audio' ? <AudioLines className="h-3 w-3" /> : <ImageIcon className="h-3 w-3" />}
                 {data.media_type.toUpperCase()}
               </span>
               {data.revision_number && data.revision_number > 1 && (
@@ -505,7 +514,11 @@ export function AnalysisPage({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      {r.task === 'ai_generated' ? 'AI-Generated Detector' : 'Facial Deepfake Detector'}
+                      {r.task === 'ai_generated'
+                        ? 'AI-Generated Detector'
+                        : r.task === 'audio_deepfake'
+                        ? 'Audio Deepfake Detector'
+                        : 'Facial Deepfake Detector'}
                     </span>
                     <span className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${rm.badgeClass}`}>
                       {rm.shortLabel}
@@ -877,6 +890,160 @@ export function AnalysisPage({
             </div>
           </section>
         </>
+      )}
+
+      {/* AUDIO FORENSICS WORKSPACE */}
+      {data.media_type === 'audio' && data.status === 'completed' && (
+        <section className="space-y-5">
+          <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Audio Playback &amp; Forensics</h3>
+              <div className="flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
+                <span>Duration: <strong className="text-slate-800 dark:text-slate-200">{totalDuration.toFixed(2)}s</strong></span>
+                <span>Format: <strong className="text-slate-800 dark:text-slate-200">{String(safeMeta.format ?? 'AUDIO')}</strong></span>
+                <span>Sample Rate: <strong className="text-slate-800 dark:text-slate-200">{String(safeMeta.original_sample_rate ?? 16000)} Hz</strong></span>
+                {safeMeta.decoder ? <span>Decoder: <strong className="text-slate-800 dark:text-slate-200">{String(safeMeta.decoder)}</strong></span> : null}
+                {typeof safeMeta.avg_audio_score === 'number' && (
+                  <span>Mean score: <strong className="text-slate-800 dark:text-slate-200">{formatPercent(safeMeta.avg_audio_score)}</strong></span>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 dark:border-slate-800 dark:bg-slate-900/60">
+              {originalUrl && !mediaError ? (
+                <audio ref={audioRef} src={originalUrl} controls onError={() => setMediaError(true)} className="w-full" />
+              ) : (
+                <p className="py-2 text-center text-xs text-slate-500">Audio file is unavailable for this saved analysis.</p>
+              )}
+            </div>
+
+            {/* Waveform & Spectrogram Tabs */}
+            {(evMap.audio_waveform || evMap.audio_spectrogram) && (
+              <div className="mt-4 space-y-3">
+                <div className="inline-flex gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-900">
+                  {evMap.audio_waveform && (
+                    <button
+                      onClick={() => setAudioVisualTab('waveform')}
+                      className={`rounded-md px-3 py-1 text-xs font-medium ${audioVisualTab === 'waveform' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'}`}
+                    >
+                      Waveform
+                    </button>
+                  )}
+                  {evMap.audio_spectrogram && (
+                    <button
+                      onClick={() => setAudioVisualTab('spectrogram')}
+                      className={`rounded-md px-3 py-1 text-xs font-medium ${audioVisualTab === 'spectrogram' ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100' : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'}`}
+                    >
+                      Spectrogram
+                    </button>
+                  )}
+                </div>
+
+                {audioVisualTab === 'waveform' && evMap.audio_waveform && (
+                  <div className="space-y-1.5">
+                    <div className="overflow-hidden rounded-lg border border-slate-200 bg-[#0F172A] dark:border-slate-800">
+                      <img src={resolveApiUrl(evMap.audio_waveform.visualization_url)} alt="Audio Waveform" className="w-full object-contain" />
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{evMap.audio_waveform.explanation}</p>
+                  </div>
+                )}
+
+                {audioVisualTab === 'spectrogram' && evMap.audio_spectrogram && (
+                  <div className="space-y-1.5">
+                    <div className="overflow-hidden rounded-lg border border-slate-200 bg-[#0F172A] dark:border-slate-800">
+                      <img src={resolveApiUrl(evMap.audio_spectrogram.visualization_url)} alt="STFT Spectrogram" className="w-full object-contain" />
+                    </div>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">{evMap.audio_spectrogram.explanation}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Audio Segment Timeline & Donut Breakdown */}
+            {safeVideoSegments.length > 0 && (
+              <div className="mt-4">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>00:00</span>
+                  <span>Click any segment to seek audio</span>
+                  <span>{formatTimestamp(totalDuration)}</span>
+                </div>
+                <div className="flex h-7 w-full overflow-hidden rounded-md border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+                  {safeVideoSegments.map((seg) => {
+                    const widthPct = totalDuration > 0 ? ((seg.end_time_s - seg.start_time_s) / totalDuration) * 100 : 100 / Math.max(1, safeVideoSegments.length);
+                    return (
+                      <button
+                        key={seg.id}
+                        onClick={() => seekTo(seg)}
+                        title={`${formatTimestamp(seg.start_time_s)}–${formatTimestamp(seg.end_time_s)} · ${TIMELINE_LABELS[seg.category] || seg.category}`}
+                        className={`h-full transition-opacity hover:opacity-85 ${activeSegId === seg.id ? 'ring-2 ring-inset ring-white' : ''}`}
+                        style={{ width: `${Math.max(1.5, widthPct)}%`, backgroundColor: TIMELINE_COLORS[seg.category] || '#94A3B8' }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {durationBreakdown.length > 0 && (
+              <div className="mt-4">
+                <VideoDurationDonut
+                  buckets={durationBreakdown.map((b) => ({
+                    ...b,
+                    label:
+                      b.key === 'ai_generated'
+                        ? 'Potential synthetic speech'
+                        : b.key === 'no_anomaly'
+                        ? 'No strong speech anomaly'
+                        : b.label,
+                  }))}
+                  totalDurationS={totalDuration}
+                  onSelectBucket={(b) => {
+                    if (b.firstSegment) seekTo(b.firstSegment);
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
+          {safeVideoSegments.length > 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+              <h3 className="mb-3 text-sm font-semibold text-slate-900 dark:text-slate-100">Speech Segment Intervals (4s windows)</h3>
+              <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2">Timestamp</th>
+                      <th className="px-3 py-2">Category</th>
+                      <th className="px-3 py-2">Synthetic Score</th>
+                      <th className="px-3 py-2">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {safeVideoSegments.map((seg) => {
+                      const sm = verdictMeta(seg.category);
+                      return (
+                        <tr
+                          key={seg.id}
+                          onClick={() => seekTo(seg)}
+                          className={`cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 ${activeSegId === seg.id ? 'bg-indigo-50/50 dark:bg-indigo-950/20' : ''}`}
+                        >
+                          <td className="px-3 py-2 font-mono font-medium text-[#4F46E5] dark:text-indigo-400">
+                            {formatTimestamp(seg.start_time_s)} – {formatTimestamp(seg.end_time_s)}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-medium ${sm.badgeClass}`}>{sm.shortLabel}</span>
+                          </td>
+                          <td className="px-3 py-2 font-medium tabular-nums text-slate-900 dark:text-slate-100">{formatPercent(seg.max_score)}</td>
+                          <td className="px-3 py-2 text-slate-500 dark:text-slate-400">{seg.notes || '—'}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       {/* VIDEO FORENSICS WORKSPACE */}

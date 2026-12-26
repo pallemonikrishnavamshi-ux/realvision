@@ -64,6 +64,7 @@ def _format_verdict(verdict: Optional[str]) -> str:
         "ai_generated": "Potential AI-Generated",
         "facial_manipulation": "Potential Facial Manipulation",
         "inconclusive": "Inconclusive",
+        "insufficient_speech": "Insufficient Speech or Unsupported Audio",
         "not_applicable": "Not Applicable",
         "not_analyzed": "Not Analyzed",
     }
@@ -252,6 +253,16 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
             ["Avg / Peak AI Score", f"{vm['avg_ai_score'] * 100:.1f}% / {vm['peak_ai_score'] * 100:.1f}%" if vm.get("avg_ai_score") is not None else "N/A"],
             ["Est. Duration Breakdown", f"Flagged: {vm.get('suspicious_duration_s', 0)}s · Inconclusive: {vm.get('inconclusive_duration_s', 0)}s · No Anomaly: {vm.get('no_anomaly_duration_s', 'N/A')}s"],
         ])
+    elif session.media_type == "audio" and session.metadata_json:
+        am = session.metadata_json
+        vad = am.get("speech_activity") or {}
+        meta_rows.extend([
+            ["Audio Duration / Format", f"{am.get('duration_s', 'N/A')} s · {am.get('format', 'AUDIO')} ({am.get('decoder', 'auto')})"],
+            ["Sample Rate / Channels", f"{am.get('original_sample_rate', '?')} Hz → {am.get('analysis_sample_rate', 16000)} Hz mono ({am.get('original_channels', 1)} ch orig)"],
+            ["Active Speech Ratio / RMS", f"{vad.get('active_frame_ratio', 0) * 100:.1f}% active · RMS {vad.get('rms', 0):.5f}" if vad else "N/A"],
+            ["Segments Analyzed", str(am.get("segments_analyzed", "N/A"))],
+            ["Avg / Peak Speech Score", f"{am['avg_audio_score'] * 100:.1f}% / {am['peak_audio_score'] * 100:.1f}%" if am.get("avg_audio_score") is not None else "N/A"],
+        ])
 
     wrapped_meta = [[Paragraph(f"<b>{k}</b>", s_cell), Paragraph(str(v), s_cell)] for k, v in meta_rows]
     mt = Table(wrapped_meta, colWidths=[5.4 * cm, 12.4 * cm])
@@ -379,6 +390,62 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
             if e.evidence_type in ("ela", "fft", "exif", "noise_consistency"):
                 story.append(Paragraph(f"<b>{e.label}:</b> {e.explanation}", s_muted))
                 story.append(Spacer(1, 2.5))
+
+    # 3. Audio Waveform, Spectrogram & Segment Timeline
+    if session.media_type == "audio":
+        story.append(Paragraph("3. Audio Forensic Visualizations &amp; Segment Timeline", s_h2))
+        ev_by_type = {e.evidence_type: e for e in session.evidence_items}
+        wf_ev = ev_by_type.get("audio_waveform")
+        sp_ev = ev_by_type.get("audio_spectrogram")
+        wf_img = _safe_rl_image(wf_ev.visualization_key, 17.6 * cm, 4.2 * cm) if wf_ev else None
+        sp_img = _safe_rl_image(sp_ev.visualization_key, 17.6 * cm, 4.6 * cm) if sp_ev else None
+        if wf_img:
+            story.append(wf_img)
+            story.append(Paragraph("Mono 16 kHz Time-Domain Waveform (visual context only)", ParagraphStyle("Awf", parent=s_muted, alignment=1)))
+            story.append(Spacer(1, 5))
+        if sp_img:
+            story.append(sp_img)
+            story.append(Paragraph("Log-Magnitude STFT Spectrogram (visual context only)", ParagraphStyle("Asp", parent=s_muted, alignment=1)))
+            story.append(Spacer(1, 6))
+        if session.video_segments:
+            total_dur = float((session.metadata_json or {}).get("duration_s") or 0.0)
+            buckets = compute_video_duration_breakdown(session.video_segments, total_dur)
+            donut = _build_donut_drawing(buckets)
+            bd_rows = [[Paragraph("Category", s_hdr), Paragraph("Duration", s_hdr), Paragraph("Percentage", s_hdr)]]
+            for b in buckets:
+                lbl = b["label"].replace("AI-generated content", "synthetic speech").replace("No strong anomaly detected", "No strong speech anomaly")
+                bd_rows.append([
+                    Paragraph(f"<font color='{b['hex']}'>■</font> {lbl}", s_cell),
+                    Paragraph(f"{b['duration_s']:.2f} s", s_cell),
+                    Paragraph(f"<b>{b['percentage']:.1f}%</b>", s_cell),
+                ])
+            bdt = Table(bd_rows, colWidths=[8.0 * cm, 2.5 * cm, 2.5 * cm])
+            bdt.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), SLATE_900),
+                ("GRID", (0, 0), (-1, -1), 0.5, SLATE_200),
+                ("PADDING", (0, 0), (-1, -1), 4),
+            ]))
+            combo = Table([[donut, bdt]], colWidths=[4.8 * cm, 13.0 * cm])
+            combo.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 0), (0, 0), "CENTER")]))
+            story.append(combo)
+            story.append(Spacer(1, 6))
+
+            seg_rows = [[Paragraph("Interval", s_hdr), Paragraph("Category", s_hdr), Paragraph("Synthetic Score", s_hdr), Paragraph("Notes", s_hdr)]]
+            for seg in session.video_segments:
+                sc_str = f"{seg.max_score * 100:.1f}%" if seg.max_score is not None else "Skipped"
+                seg_rows.append([
+                    Paragraph(f"{_format_ts(seg.start_time_s)} – {_format_ts(seg.end_time_s)}", s_cell),
+                    Paragraph(_format_verdict(seg.category), s_cell),
+                    Paragraph(sc_str, s_cell),
+                    Paragraph(str(seg.notes or ""), s_cell),
+                ])
+            stbl = Table(seg_rows, colWidths=[3.8 * cm, 4.4 * cm, 2.8 * cm, 6.8 * cm], repeatRows=1)
+            stbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), SLATE_900),
+                ("GRID", (0, 0), (-1, -1), 0.5, SLATE_200),
+                ("PADDING", (0, 0), (-1, -1), 3.5),
+            ]))
+            story.append(stbl)
 
     # 3. Video Segments Table + Donut Percentage Breakdown (repeatRows=1 + wrapped)
     if session.media_type == "video":

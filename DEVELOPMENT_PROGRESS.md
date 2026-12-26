@@ -84,3 +84,28 @@
    - `MattyB95/AST-ASVspoof2019-Synthetic-Voice-Detection` (MIT, `86.19M`, `344.8 MB`, `{0:'Bonafide',1:'Spoof'}`): **53.3% acc**, 100.0% rec, 0.6400 AUC, 36.7% EER, 1,560.3 ms CPU (flagged 28/30 compressed real clips).
    - `Hemgg/Deepfake-audio-detection` (Apache-2.0, `94.57M`, `378.3 MB`, `{0:'AIVoice',1:'HumanVoice'}`): **50.0% acc**, 63.3% rec, 0.5167 AUC, 50.0% EER, 658.7 ms CPU.
    - Decision: Kept `audio_enabled=False` in production per non-negotiable reliability rules. Comparison table surfaced transparently on the Model Performance page.
+
+
+---
+
+## v5.0 Audio Deepfake Detection & Final Verification Update (2026-12-27)
+
+- **Selected Production Audio Model:** `Gustking/wav2vec2-large-xlsr-deepfake-audio-classification` (`v5.0-xlsr`, **Apache-2.0**, `315,701,634` params, XLS-R 53 multilingual, verified `id2label = {0: 'real', 1: 'fake'}`).
+- **7-Model Independent Audio Comparison (`garystafford/deepfake-audio-detection`, CC-BY-4.0, n=60):**
+  - `Gustking/wav2vec2-large-xlsr-deepfake-audio-classification` (**SELECTED**): `AUC=0.9011`, `EER=13.33%`, `Acc=73.3%`, `Prec=88.9%`, `Rec=53.3%`, `F1=66.7%`, `1,263.3 ms` CPU, `1,946.4 MB` peak OS RSS.
+  - `DavidCombei/wavLM-base-Deepfake_V2`: `AUC=0.6978`, `EER=35.00%`, `Acc=48.3%`.
+  - `MattyB95/AST-ASVspoof2019-Synthetic-Voice-Detection` (MIT): `AUC=0.6400`, `EER=36.67%`, `Acc=53.3%`.
+  - `Hemgg/Deepfake-audio-detection`: `AUC=0.5167`, `EER=50.00%`, `Acc=50.0%`.
+  - `SpeechAntiSpoofingBenchmarks/AASIST-L` (MIT, `0.43 MB`): `AUC=0.5056`, `EER=51.67%`, `Acc=41.7%`.
+  - `MelodyMachine/Deepfake-audio-detection-V2`: `AUC=0.4628`, `EER=55.00%`, `Acc=46.7%`.
+  - `HyperMoon/wav2vec2-base-960h-finetuned-deepfake`: `AUC=0.3211`, `EER=61.67%`, `Acc=46.7%`.
+- **Group-Disjoint 120-Clip Calibration (`evaluation/metrics/gustking_xlsr_calibration.json`, 0 prefix overlap):**
+  - Val (`n=60`): `@0.50` Acc `66.7%`, AUC `0.7544`, EER `30.00%` | `@0.180` Acc `75.0%`, F1 `78.3%`.
+  - Held-out Test (`n=60`): `@0.50` Acc `66.7%`, F1 `61.5%`, AUC **`0.8444`**, EER **`20.00%`** | `@0.180` Acc **`76.7%`**, Prec `71.0%`, Rec `90.0%`, F1 `79.4%`.
+  - Production balanced threshold: **`0.30`** (`inconclusive_margin=0.08`, `0.22–0.38` → Inconclusive).
+  - Format roundtrips (WAV/MP3/M4A via `soundfile` + bundled `imageio-ffmpeg`): real `0.0709 / 0.0712 / 0.0724`, fake `0.3266 / 0.1878 / 0.3492`.
+- **1/2/3 FPS Video Sampling Audit (`video_tst_on_AR.mp4`, SMOGY V4):**
+  - `1 FPS`: `13` frames, `6.78s`, `887.8 MB` peak RSS, `6.0s` flagged (**retained**).
+  - `2 FPS`: `26` frames, `11.90s`, `961.3 MB` peak RSS, `6.0s` flagged.
+  - `3 FPS`: `38` frames, `30.21s`, `927.3 MB` peak RSS, `6.0s` flagged.
+- **Render Hosting Note:** `SMOGY + EfficientNet-B4` peak OS RSS is `1,034.7 MB` (**2 GB plan** minimum); adding `XLS-R` in the same process reaches **`~1,946.4 MB` peak OS RSS** (**4 GB plan** recommended when all 3 models load concurrently).

@@ -139,6 +139,19 @@ export const api = {
     return handleResponse(res);
   },
 
+  async analyzeAudio(file: File, signal?: AbortSignal, customTitle?: string): Promise<AnalysisDetail> {
+    const form = new FormData();
+    form.append('file', file);
+    const qs = customTitle?.trim() ? `?title=${encodeURIComponent(customTitle.trim())}` : '';
+    const res = await fetch(`${BASE}/api/analysis/audio${qs}`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+      signal,
+    });
+    return handleResponse(res);
+  },
+
   async getJob(jobId: string): Promise<JobStatus> {
     const res = await fetch(`${BASE}/api/jobs/${jobId}`, { credentials: 'include' });
     return handleResponse(res);

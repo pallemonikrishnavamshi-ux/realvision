@@ -325,20 +325,20 @@ export function ModelPerformancePage() {
         </section>
       )}
 
-      {/* Audio Deepfake Detection Feasibility Benchmark (separate section — NOT integrated) */}
+      {/* Audio Deepfake Detection Section */}
       {data.audio_evaluation && data.audio_evaluation.models.length > 0 && (
         <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Audio Synthetic Speech Detection — Pilot Benchmark (Not Integrated)
+              Audio Synthetic Speech Detection — Model Comparison
             </h3>
-            <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300">
-              Blocked — Below Reliability Threshold
+            <span className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+              Selected: Gustking XLS-R 53 (v5.0-xlsr)
             </span>
           </div>
           <p className="mb-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             Evaluated independently on <strong className="text-slate-700 dark:text-slate-300">{data.audio_evaluation.dataset}</strong>.
-            All {data.audio_evaluation.models.length} lightweight (&lt;400 MB) public checkpoints — including MIT-licensed AASIST-L — failed to generalize reliably to modern real-world speech (41.7%–53.3% accuracy, 36.7%–61.7% EER), so Audio Analysis is intentionally kept disabled in production.
+            <strong className="text-slate-700 dark:text-slate-300"> Gustking/wav2vec2-large-xlsr-deepfake-audio-classification</strong> (Apache-2.0, multilingual XLS-R 53) strongly outperformed all 6 lightweight alternatives (ROC-AUC 0.9011, EER 13.33% vs 35%–62%).
           </p>
           <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
             <table className="w-full text-left text-xs">
@@ -352,24 +352,41 @@ export function ModelPerformancePage() {
                   <th className="px-3 py-2">ROC-AUC</th>
                   <th className="px-3 py-2">EER</th>
                   <th className="px-3 py-2">Latency</th>
+                  <th className="px-3 py-2">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {data.audio_evaluation.models.map((am) => (
-                  <tr key={am.model_id}>
-                    <td className="px-3 py-2">
-                      <div className="font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">{am.model_id}</div>
-                      <div className="text-[11px] text-slate-400">{am.architecture}</div>
-                    </td>
-                    <td className="px-3 py-2 uppercase text-slate-500">{am.license}</td>
-                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.model_size_mb.toFixed(1)} MB</td>
-                    <td className="whitespace-nowrap px-3 py-2 font-medium tabular-nums">{formatPercent(am.accuracy)}</td>
-                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatPercent(am.f1_score)}</td>
-                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.roc_auc.toFixed(4)}</td>
-                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatPercent(am.equal_error_rate)}</td>
-                    <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.avg_latency_ms.toFixed(0)} ms</td>
-                  </tr>
-                ))}
+                {[...data.audio_evaluation.models]
+                  .sort((a, b) => b.roc_auc - a.roc_auc)
+                  .map((am) => {
+                    const isSel = am.model_id.includes('Gustking');
+                    return (
+                      <tr key={am.model_id} className={isSel ? 'bg-emerald-50/40 dark:bg-emerald-950/15' : ''}>
+                        <td className="px-3 py-2">
+                          <div className="font-mono text-[11px] font-medium text-slate-900 dark:text-slate-100">{am.model_id}</div>
+                          <div className="text-[11px] text-slate-400">{am.architecture}</div>
+                        </td>
+                        <td className="px-3 py-2 uppercase text-slate-500">{am.license}</td>
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.model_size_mb.toFixed(1)} MB</td>
+                        <td className="whitespace-nowrap px-3 py-2 font-medium tabular-nums">{formatPercent(am.accuracy)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatPercent(am.f1_score)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.roc_auc.toFixed(4)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums">{formatPercent(am.equal_error_rate)}</td>
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums">{am.avg_latency_ms.toFixed(0)} ms</td>
+                        <td className="px-3 py-2">
+                          {isSel ? (
+                            <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
+                              Selected
+                            </span>
+                          ) : (
+                            <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400">
+                              Benchmark
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
               </tbody>
             </table>
           </div>

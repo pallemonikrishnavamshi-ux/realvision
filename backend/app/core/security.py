@@ -21,6 +21,7 @@ ALLOWED_IMAGE_MIMES = {
 }
 
 ALLOWED_VIDEO_EXTENSIONS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
+ALLOWED_AUDIO_EXTENSIONS = {".wav", ".mp3", ".flac", ".m4a", ".ogg"}
 ALLOWED_VIDEO_MIMES = {
     "video/mp4",
     "video/quicktime",
@@ -84,6 +85,26 @@ def verify_video_signature(data: bytes) -> Optional[str]:
     # MKV / WebM: EBML magic
     if data.startswith(b"\x1a\x45\xdf\xa3"):
         return "ebml"
+    return None
+
+
+def verify_audio_signature(data: bytes) -> Optional[str]:
+    if len(data) < 12:
+        return None
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
+        return "wav"
+    if data.startswith(b"fLaC"):
+        return "flac"
+    if data.startswith(b"OggS"):
+        return "ogg"
+    if data.startswith(b"ID3"):
+        return "mp3"
+    # MPEG Audio Frame Sync (0xFF followed by 0xE0..0xFF)
+    if data[0] == 0xFF and (data[1] & 0xE0) == 0xE0:
+        return "mp3"
+    # M4A / AAC inside ISO BMFF container
+    if data[4:8] == b"ftyp":
+        return "m4a"
     return None
 
 

@@ -162,7 +162,7 @@ export function AnalysisPage({
     if (!data) return;
     setDownloading(true);
     try {
-      await api.downloadReport(data.id, `TRUEPIXEL_Report_${data.id.slice(0, 8)}.pdf`);
+      await api.downloadReport(data.id, `REALVISION_Report_${data.id.slice(0, 8)}.pdf`);
       await onHistoryRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Report download failed.');
@@ -510,6 +510,25 @@ export function AnalysisPage({
         {actionError && (
           <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
             {actionError}
+          </div>
+        )}
+
+        {data.status === 'completed' && !(data.metadata_json as Record<string, unknown> | null)?.decision_engine_version && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/35 dark:text-amber-200">
+            <span>
+              <strong>Historical analysis version:</strong> Saved before <strong>REALVISION 3.1</strong>{' '}
+              (YuNet multi-face quality gate + secondary CF regional verification). Downloading its PDF does not re-run AI inference.
+            </span>
+            {data.has_original_media !== false && (
+              <button
+                type="button"
+                onClick={handleReanalyze}
+                disabled={reanalyzing}
+                className="rounded-md bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              >
+                Re-analyze with v3.1
+              </button>
+            )}
           </div>
         )}
 

@@ -524,7 +524,7 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
       />
 
       <p className="mt-5 max-w-lg text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
-        REALVISION 3.0 (MediaDNA) combines PixelDNA, VideoDNA, AudioDNA, YuNet face quality verification, secondary regional cross-verification, ELA, 2D FFT, and EXIF inspection.
+        REALVISION 3.1 (MediaDNA) combines PixelDNA, VideoDNA, AudioDNA, YuNet multi-face quality verification, secondary regional cross-verification, ELA, 2D FFT, and EXIF inspection.
         Predictions indicate statistical likelihood and do not conclusively prove authenticity.
       </p>
     </div>

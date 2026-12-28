@@ -955,18 +955,59 @@ class ModelRegistry:
         primary_crop = primary["crop"]
         det_score = primary["det_confidence"]
         primary_quality = primary["quality"]
+        thr = self.settings.deepfake_threshold
+        margin = self.settings.inconclusive_margin
         t0 = time.perf_counter()
-        tensor = _preprocess_efficientnet_face(primary_crop).to(self.device)
-        with self._lock:
-            with torch.no_grad():
-                logits = self._df_model(tensor)
-                probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
-                real_prob = float(probs[0])
-                fake_prob = float(probs[1])
 
+        # REALVISION 3.1: Evaluate up to 4 quality-verified usable faces (not just the single largest!)
+        all_face_evals: List[Dict[str, Any]] = []
+        primary_probs = None
+        primary_tensor = None
+        with self._lock:
+            for fi, fobj in enumerate(usable_faces[:4]):
+                ft = _preprocess_efficientnet_face(fobj["crop"]).to(self.device)
+                with torch.no_grad():
+                    logits = self._df_model(ft)
+                    probs = torch.softmax(logits, dim=1)[0].cpu().numpy()
+                f_real = float(probs[0])
+                f_fake = float(probs[1])
+                f_q = fobj["quality"]
+                if abs(f_fake - thr) <= margin:
+                    f_pred = "inconclusive"
+                elif f_fake > thr:
+                    f_pred = "potential_facial_manipulation"
+                else:
+                    f_pred = "no_anomaly_detected"
+                all_face_evals.append({
+                    "face_index": fi + 1,
+                    "bbox": list(fobj["bbox"]),
+                    "det_confidence": fobj["det_confidence"],
+                    "quality_status": f_q["quality_status"],
+                    "face_size_px": [f_q["face_width_px"], f_q["face_height_px"]],
+                    "fake_probability": round(f_fake, 5),
+                    "prediction": f_pred,
+                })
+                if fi == 0:
+                    primary_probs = (f_real, f_fake)
+                    primary_tensor = ft
+
+            # Prefer the highest-scoring *valid* (non-low-quality) face if one exists;
+            # otherwise fall back to primary face for transparent reporting.
+            valid_evals = [e for e in all_face_evals if e["quality_status"] == "valid"]
+            selected_eval = (
+                max(valid_evals, key=lambda e: e["fake_probability"])
+                if valid_evals
+                else max(all_face_evals, key=lambda e: e["fake_probability"])
+            )
+            sel_idx = selected_eval["face_index"] - 1
+            primary = usable_faces[sel_idx]
+            primary_bbox = primary["bbox"]
+            primary_quality = primary["quality"]
+            det_score = primary["det_confidence"]
+            fake_prob = float(selected_eval["fake_probability"])
+            real_prob = max(0.0, 1.0 - fake_prob)
+            tensor = primary_tensor if sel_idx == 0 else _preprocess_efficientnet_face(primary["crop"]).to(self.device)
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            thr = self.settings.deepfake_threshold
-            margin = self.settings.inconclusive_margin
 
             if abs(fake_prob - thr) <= margin:
                 prediction = "inconclusive"
@@ -1006,6 +1047,8 @@ class ModelRegistry:
                 "architecture": self._df_meta["architecture"],
                 "parameter_count": self._df_meta["parameter_count"],
                 "faces_detected": len(usable_faces),
+                "faces_evaluated": len(all_face_evals),
+                "all_face_evaluations": all_face_evals,
                 "faces_detected_total": len(usable_faces) + len(rejected_faces),
                 "usable_faces": len(usable_faces),
                 "rejected_faces": len(rejected_faces),

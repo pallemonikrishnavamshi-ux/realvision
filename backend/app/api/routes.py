@@ -84,6 +84,8 @@ def health_check() -> Dict[str, Any]:
             "pixel_dna": settings.pixel_dna_version,
             "video_dna": settings.video_dna_version,
             "audio_dna": settings.audio_dna_version,
+            "decision_engine": settings.decision_engine_version,
+            "preprocessing": settings.preprocessing_version,
             "sync_dna": "unavailable",
         },
         "capabilities": {
@@ -130,6 +132,8 @@ def health_readiness(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "pixel_dna": settings.pixel_dna_version,
             "video_dna": settings.video_dna_version,
             "audio_dna": settings.audio_dna_version,
+            "decision_engine": settings.decision_engine_version,
+            "preprocessing": settings.preprocessing_version,
             "sync_dna": "unavailable",
         },
         "models_status": model_registry.get_health_status(),

@@ -13,8 +13,8 @@ Hugging Face Docker/Gradio Spaces require a paid plan on this account (only Stat
 | Layer | Platform | Free-Tier Limits | Status |
 |---|---|---|---|
 | **Source & CI** | **GitHub** | Free repo + Actions minutes | Connected (`origin/main`) |
-| **Frontend** | **Vercel (Hobby)** | Static React + Vite HTTPS, auto-deploy on push to `main` | Signed in (`krishnavamshi2`), awaiting public backend URL for `VITE_API_BASE_URL` |
-| **Backend + AI** | **Local FastAPI + PyTorch CPU** + **Cloudflare Quick Tunnel** (`cloudflared`) | Uses your 16 GB laptop (fits `1,946.4 MB` peak OS RSS) | Local backend running healthy on `127.0.0.1:8000`; `cloudflared` installed (`2026.12.2`); note `trycloudflare.com` / `argotunnel.com` TLS reset on restricted networks (see note below) |
+| **Frontend** | **Vercel (Hobby)** | Static React + Vite HTTPS, auto-deploy on push to `main` | **Live:** `https://realvision-neon.vercel.app/` (`krishnavamshi2`, `$0/mo`) |
+| **Backend + AI** | **Local FastAPI + PyTorch CPU** + **Cloudflare Quick Tunnel** (`cloudflared`) | Uses your 16 GB laptop (fits `1,946.4 MB` peak OS RSS) | **Live:** `cloudflared` tunnel active (`https://picks-institutional-retained-prevent.trycloudflare.com`, ephemeral URL changes on tunnel restart) |
 | **Database + Private Storage** | **Supabase (Free)** | `500 MB` Postgres · `1 GB` private storage (`50 MB`/file) · `5 GB` egress/mo · pauses after 7d inactivity | Project `realvision` (`eyyzrvgholjanciicxqd`) Healthy, 5 tables + 14 indexes + RLS enabled, private bucket `realvision-media` created |
 
 ---

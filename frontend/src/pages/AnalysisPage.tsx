@@ -1198,8 +1198,44 @@ export function AnalysisPage({
                   </h3>
                 </div>
                 <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium capitalize text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                  {String(embeddedAudio.status ?? 'unknown').replace(/_/g, ' ')}
+                  {embeddedAudio.status === 'no_audio_track'
+                    ? 'Audio Track: Not Present · Not Applicable'
+                    : String(embeddedAudio.status ?? 'unknown').replace(/_/g, ' ')}
                 </span>
+              </div>
+
+              {embeddedAudio.status === 'no_audio_track' ? (
+                <div className="mb-2 grid gap-2 text-xs sm:grid-cols-2">
+                  <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-3 py-2 dark:border-slate-800 dark:bg-slate-900/50">
+                    <span className="text-slate-500">Audio Track:</span>{' '}
+                    <strong className="text-slate-800 dark:text-slate-200">Not Present</strong>
+                  </div>
+                  <div className="rounded-md border border-slate-200 bg-[#F8FAFC] px-3 py-2 dark:border-slate-800 dark:bg-slate-900/50">
+                    <span className="text-slate-500">Audio Analysis:</span>{' '}
+                    <strong className="text-slate-800 dark:text-slate-200">Not Applicable</strong>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Combined Findings Summary (independent modalities — never averaged!) */}
+              <div className="mb-3 rounded-lg border border-slate-200 bg-[#F8FAFC] px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50">
+                <div>
+                  <span className="text-slate-500">Visual assessment:</span>{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">{verdictMeta(data.summary_verdict).label}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Audio assessment:</span>{' '}
+                  <strong className="text-slate-800 dark:text-slate-200">
+                    {embeddedAudio.status === 'no_audio_track'
+                      ? 'Not Applicable (no audio track)'
+                      : embeddedAudio.status === 'completed'
+                      ? verdictMeta(String(embeddedAudio.prediction ?? 'inconclusive')).label
+                      : String(embeddedAudio.status ?? 'unavailable').replace(/_/g, ' ')}
+                  </strong>
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Visual and audio assessments are reported independently — unrelated detector scores are never averaged into a single overall fake percentage.
+                </div>
               </div>
 
               <p className="text-xs text-slate-500 dark:text-slate-400">

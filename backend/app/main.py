@@ -1,12 +1,15 @@
 """REALVISION FastAPI Application Entrypoint (MediaDNA Intelligence Engine)."""
 
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
 from app.core.config import get_settings
@@ -69,6 +72,28 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(router)
+
+    # Unified production deployment: serve compiled React SPA from STATIC_DIR
+    static_dir_env = os.getenv("STATIC_DIR", "")
+    static_dir = Path(static_dir_env) if static_dir_env else None
+    if static_dir and static_dir.is_dir():
+        assets_dir = static_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str):
+            # Never hijack API or OpenAPI routes
+            if full_path.startswith(("api/", "docs", "redoc", "openapi.json", "health")):
+                return JSONResponse(status_code=404, content={"detail": "Not found."})
+            candidate = (static_dir / full_path).resolve()
+            if full_path and str(candidate).startswith(str(static_dir.resolve())) and candidate.is_file():
+                return FileResponse(str(candidate))
+            index_file = static_dir / "index.html"
+            if index_file.is_file():
+                return FileResponse(str(index_file))
+            return JSONResponse(status_code=404, content={"detail": "Frontend bundle not found."})
+
     return app
 
 

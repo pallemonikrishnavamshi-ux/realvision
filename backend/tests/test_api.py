@@ -360,3 +360,35 @@ def test_audio_pipeline_validation_and_vad(client: TestClient):
     sp_png = render_spectrogram_png(mod, sr)
     assert wf_png.startswith(b"\x89PNG") and len(wf_png) > 500
     assert sp_png.startswith(b"\x89PNG") and len(sp_png) > 500
+
+
+def test_automatic_video_audio_routing_unit(tmp_path):
+    """Verify FFmpeg stream inspection & extraction for video without audio vs with audio."""
+    import subprocess
+    import imageio_ffmpeg
+    from app.video.pipeline import probe_and_extract_audio
+
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    no_aud = tmp_path / "no_audio.mp4"
+    with_aud = tmp_path / "with_audio.mp4"
+    out_wav = tmp_path / "extracted.wav"
+
+    # Generate tiny 1s synthetic video WITHOUT audio
+    subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-f", "lavfi", "-i", "color=c=blue:s=160x120:d=1",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(no_aud)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    r_none = probe_and_extract_audio(no_aud, out_wav)
+    assert r_none["has_audio"] is False and r_none["status"] == "no_audio_track"
+
+    # Generate tiny 1s synthetic video WITH audio
+    subprocess.run(
+        [ffmpeg, "-y", "-hide_banner", "-f", "lavfi", "-i", "color=c=green:s=160x120:d=1",
+         "-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(with_aud)],
+        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    r_yes = probe_and_extract_audio(with_aud, out_wav)
+    assert r_yes["has_audio"] is True and r_yes["status"] == "extracted"
+    assert out_wav.exists() and out_wav.stat().st_size > 1000

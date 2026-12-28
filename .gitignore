@@ -9,16 +9,19 @@ env/
 .pytest_cache/
 *.egg-info/
 
-# Local databases & runtime data
+# Local databases, WAL/SHM & backups (NEVER commit private history)
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
+backend/data/backup_*/
 backend/data/storage/*
 !backend/data/storage/.gitkeep
 backend/data/tmp/*
 !backend/data/tmp/.gitkeep
 
-# Model weights cache (download via script, never commit large weights)
+# Model weights cache (download on demand, never commit large weights)
 models_cache/
 *.safetensors
 *.pth
@@ -26,9 +29,10 @@ models_cache/
 *.onnx
 *.bin
 
-# Datasets (never commit large datasets)
+# Datasets & downloaded pilot media (never commit datasets)
 datasets/
 evaluation/data/
+evaluation/audio_pilot/
 
 # Environment & secrets
 .env

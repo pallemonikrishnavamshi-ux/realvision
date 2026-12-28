@@ -28,7 +28,6 @@ const AUDIO_ACCEPT = '.wav,.mp3,.flac,.m4a,.ogg';
 export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePageProps) {
   const [mode, setMode] = useState<MediaType>('image');
   const [file, setFile] = useState<File | null>(null);
-  const [analyzeAudioTrack, setAnalyzeAudioTrack] = useState(true);
   const [customTitle, setCustomTitle] = useState('');
   const [dupModal, setDupModal] = useState<{
     open: boolean;
@@ -213,7 +212,7 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
         await onHistoryRefresh();
         navigate(`/analysis/${result.id}`);
       } else {
-        const job = await api.analyzeVideo(file, controller.signal, titleToUse, analyzeAudioTrack);
+        const job = await api.analyzeVideo(file, controller.signal, titleToUse, true);
         setProgress(job.progress || 10);
         setStage(job.stage || 'Queued for frame extraction…');
         await onHistoryRefresh();
@@ -395,23 +394,10 @@ export function HomePage({ health, onAnalysisCreated, onHistoryRefresh }: HomePa
                   {meta.duration !== undefined && <span>{meta.duration.toFixed(1)}s duration</span>}
                 </div>
                 {mode === 'video' && (
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Samples ~{Math.max(1, Math.ceil((meta.duration || 0) * sampleFps))} frame(s) at {sampleFps} fps on CPU.
-                    </p>
-                    {audioEnabled && (
-                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-                        <input
-                          type="checkbox"
-                          checked={analyzeAudioTrack}
-                          disabled={submitting}
-                          onChange={(e) => setAnalyzeAudioTrack(e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-[#4F46E5] focus:ring-[#4F46E5]"
-                        />
-                        <span>Analyze embedded audio track (AudioDNA)</span>
-                      </label>
-                    )}
-                  </div>
+                  <p className="pt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Samples ~{Math.max(1, Math.ceil((meta.duration || 0) * sampleFps))} frame(s) at {sampleFps} fps on CPU.
+                    {audioEnabled ? ' Embedded audio is inspected and analyzed automatically via AudioDNA if present.' : ''}
+                  </p>
                 )}
                 <div className="pt-2">
                   <label htmlFor="custom-analysis-title" className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-400">

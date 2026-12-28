@@ -109,6 +109,25 @@ def sample_video_frames(
     return frames
 
 
+def extract_frame_at_timestamp(video_path: Path, timestamp_s: float, max_side: int = 1280) -> Optional[Image.Image]:
+    """Extract a single frame near `timestamp_s` (preserving higher resolution for secondary face verification)."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return None
+    try:
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, timestamp_s) * 1000.0)
+        ok, bgr = cap.read()
+        if not ok or bgr is None:
+            return None
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        img = Image.fromarray(rgb)
+        if max(img.size) > max_side:
+            img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+        return img
+    finally:
+        cap.release()
+
+
 def encode_thumbnail_jpeg(image: Image.Image, max_width: int = 480, quality: int = 82) -> bytes:
     thumb = image.convert("RGB").copy()
     if thumb.width > max_width:

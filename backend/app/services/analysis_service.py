@@ -52,6 +52,7 @@ from app.video.pipeline import (
     classify_frame_category,
     detect_scene_boundaries,
     encode_thumbnail_jpeg,
+    extract_frame_at_timestamp,
     inspect_video_metadata,
     probe_and_extract_audio,
     sample_video_frames,
@@ -234,8 +235,10 @@ def run_image_analysis(
     root_analysis_id: Optional[str] = None,
     revision_number: int = 1,
     root_title: Optional[str] = None,
+    analysis_mode: str = "standard",
 ) -> AnalysisSession:
     safe_orig = sanitize_filename(original_filename)
+    mode = "advanced" if (analysis_mode or "").lower() == "advanced" else "standard"
     analysis_id = uuid.uuid4().hex
     storage_key = f"{workspace_id}/{analysis_id}/{generate_safe_storage_name(safe_orig)}"
 
@@ -264,6 +267,7 @@ def run_image_analysis(
     )
     storage_service.save_bytes(storage_key, raw_bytes)
 
+    settings_img = get_settings()
     session = AnalysisSession(
         id=analysis_id,
         workspace_id=workspace_id,
@@ -280,6 +284,8 @@ def run_image_analysis(
             "format": orig_format,
             "mode": pil_raw.mode,
             "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            "analysis_mode": mode,
+            "pixel_dna_version": settings_img.pixel_dna_version,
         },
         parent_analysis_id=parent_analysis_id,
         root_analysis_id=root_analysis_id or analysis_id,
@@ -293,16 +299,16 @@ def run_image_analysis(
     db.refresh(session)
 
     try:
-        # 1. Global AI-generated image detector (validated 50/50 ViT ensemble)
+        # 1. Global AI-generated image detector (SMOGY Swin-Base or configured backend)
         ai_res, ai_hm_bytes, ai_ov_bytes = model_registry.predict_ai_generated(
-            pil_img, with_heatmap=True, use_aspect_crops=False
+            pil_img, with_heatmap=True, use_aspect_crops=(mode == "advanced")
         )
         db.add(AnalysisResult(analysis_id=session.id, **ai_res))
 
-        # 2. Multi-scale overlapping patch + person-region localized synthetic scan
-        reg_map_bytes, reg_stats = model_registry.run_regional_and_person_analysis(pil_img)
+        # 2. Multi-scale overlapping patch + person-region scan with secondary CF verification
+        reg_map_bytes, reg_stats = model_registry.run_regional_and_person_analysis(pil_img, analysis_mode=mode)
 
-        # 3. Facial deepfake detector (EfficientNet-B4, gated by frontal + profile face detection)
+        # 3. Facial deepfake detector (EfficientNet-B4, gated by YuNet 5-landmark quality check)
         df_res, df_hm_bytes, df_ov_bytes = model_registry.predict_facial_deepfake(pil_img, with_heatmap=True)
         db.add(AnalysisResult(analysis_id=session.id, **df_res))
 
@@ -332,7 +338,7 @@ def run_image_analysis(
                     measurements={"method": "vit_gradient_weighted_patch_attribution"},
                     visualization_key=k_hm,
                     explanation=(
-                        "Gradient-weighted patch token attribution from CommunityForensics ViT-Small. "
+                        f"Gradient-weighted spatial attribution from {ai_res['model_name']}. "
                         "Highlights regions contributing most strongly to the model's prediction; "
                         "does not independently prove manipulation."
                     ),
@@ -504,8 +510,10 @@ def enqueue_video_analysis(
     revision_number: int = 1,
     root_title: Optional[str] = None,
     analyze_audio: bool = True,
+    analysis_mode: str = "standard",
 ) -> AnalysisSession:
     settings = get_settings()
+    mode = "advanced" if (analysis_mode or "").lower() == "advanced" else "standard"
     safe_orig = sanitize_filename(original_filename)
     analysis_id = uuid.uuid4().hex
     storage_key = f"{workspace_id}/{analysis_id}/{generate_safe_storage_name(safe_orig)}"
@@ -541,6 +549,12 @@ def enqueue_video_analysis(
 
     storage_service.save_file(storage_key, tmp_path)
 
+    dur = float(vmeta["duration_s"])
+    if mode == "advanced":
+        adaptive_fps = settings.video_advanced_short_fps if dur <= 12.0 else (2.0 if dur <= 30.0 else 1.5)
+    else:
+        adaptive_fps = settings.video_adaptive_short_fps if dur <= 10.0 else settings.video_sample_fps
+
     session = AnalysisSession(
         id=analysis_id,
         workspace_id=workspace_id,
@@ -554,7 +568,9 @@ def enqueue_video_analysis(
         metadata_json={
             **vmeta,
             "sha256": hashlib.sha256(raw_bytes).hexdigest(),
-            "sample_fps": settings.video_sample_fps,
+            "analysis_mode": mode,
+            "video_dna_version": settings.video_dna_version,
+            "sample_fps": adaptive_fps,
             "analyze_audio_requested": bool(analyze_audio),
             "analyzed_frames": 0,
             "suspicious_duration_s": 0.0,
@@ -564,7 +580,7 @@ def enqueue_video_analysis(
         revision_number=max(1, revision_number),
         status="pending",
         progress=5,
-        progress_stage="Queued for frame extraction...",
+        progress_stage="Queued for adaptive frame extraction...",
     )
     db.add(session)
     db.commit()
@@ -573,7 +589,7 @@ def enqueue_video_analysis(
     # Spawn background worker thread
     worker = threading.Thread(
         target=_run_video_job,
-        args=(analysis_id, workspace_id, tmp_path, vmeta, bool(analyze_audio)),
+        args=(analysis_id, workspace_id, tmp_path, vmeta, bool(analyze_audio), mode),
         daemon=True,
         name=f"realvision-video-{analysis_id[:8]}",
     )
@@ -587,6 +603,7 @@ def _run_video_job(
     tmp_path: Path,
     vmeta: Dict[str, object],
     analyze_audio: bool = True,
+    analysis_mode: str = "standard",
 ) -> None:
     settings = get_settings()
     acquired = _VIDEO_SEMAPHORE.acquire(blocking=True)
@@ -598,11 +615,17 @@ def _run_video_job(
 
         session.status = "processing"
         session.progress = 10
-        session.progress_stage = "Extracting sampled frames..."
+        session.progress_stage = "Extracting adaptive sampled frames..."
         db.commit()
 
-        sample_fps = settings.video_sample_fps
-        max_frames = max(1, int(settings.max_video_duration_seconds * sample_fps) + 1)
+        dur = float(vmeta.get("duration_s", 0.0) or 0.0)
+        if analysis_mode == "advanced":
+            sample_fps = settings.video_advanced_short_fps if dur <= 12.0 else (2.0 if dur <= 30.0 else 1.5)
+            max_frames = 75
+        else:
+            sample_fps = settings.video_adaptive_short_fps if dur <= 10.0 else settings.video_sample_fps
+            max_frames = max(1, min(60, int(settings.max_video_duration_seconds * sample_fps) + 1))
+
         frames = sample_video_frames(tmp_path, sample_fps=sample_fps, max_frames=max_frames)
         total = len(frames)
 
@@ -612,11 +635,12 @@ def _run_video_job(
         ai_latencies: List[float] = []
         df_latencies: List[float] = []
         faces_found_frames = 0
+        rejected_face_count_total = 0
         ai_model_info = None
         df_model_info = None
 
         for idx, (ts, frame_img) in enumerate(frames):
-            pct = 15 + int(((idx + 1) / max(total, 1)) * 70)
+            pct = 15 + int(((idx + 1) / max(total, 1)) * 68)
             session.progress = pct
             session.progress_stage = f"Analyzing frame {idx + 1} of {total} (t={ts:.1f}s)..."
             db.commit()
@@ -629,6 +653,7 @@ def _run_video_job(
             df_res, _, df_ov = model_registry.predict_facial_deepfake(frame_img, with_heatmap=True)
             ai_model_info = ai_res
             df_model_info = df_res
+            rejected_face_count_total += int((df_res.get("result_data") or {}).get("rejected_faces", 0) or 0)
 
             category, ai_score, df_score = classify_frame_category(ai_res, df_res)
             if ai_score is not None:
@@ -641,8 +666,6 @@ def _run_video_job(
             if df_res.get("inference_duration_ms") is not None and df_res.get("status") == "completed":
                 df_latencies.append(float(df_res["inference_duration_ms"]))
 
-            # Store thumbnail for every frame so representative picks are always available;
-            # store heatmap overlay when frame is suspicious or first frame
             frame_key = f"{workspace_id}/{analysis_id}/frames/f_{idx:03d}.jpg"
             storage_service.save_bytes(frame_key, encode_thumbnail_jpeg(frame_img))
 
@@ -663,6 +686,44 @@ def _run_video_job(
                     "heatmap_key": hm_key,
                 }
             )
+
+        # --- Secondary Temporal Facial Verification (prevents isolated 1-frame false alarms!) ---
+        neighbor_verifications: List[Dict[str, object]] = []
+        df_flagged_indices = [i for i, fr in enumerate(frame_records) if fr["category"] == "facial_manipulation"]
+        if settings.video_require_corroborated_face and len(df_flagged_indices) == 1:
+            fi = df_flagged_indices[0]
+            target_ts = float(frame_records[fi]["timestamp_s"])
+            session.progress = 85
+            session.progress_stage = f"Running neighboring-frame verification around t={target_ts:.2f}s..."
+            db.commit()
+            neighbor_hits = 0
+            neighbor_tested = 0
+            for off in (-0.5, -0.25, 0.25, 0.5):
+                nts = max(0.0, min(max(dur - 0.05, 0.0), target_ts + off))
+                if abs(nts - target_ts) < 0.12:
+                    continue
+                n_img = extract_frame_at_timestamp(tmp_path, nts, max_side=1280)
+                if n_img is None:
+                    continue
+                n_df, _, _ = model_registry.predict_facial_deepfake(n_img, with_heatmap=False)
+                n_sc = float((n_df.get("result_data") or {}).get("fake_probability", 0.0)) if n_df.get("status") == "completed" else None
+                neighbor_tested += 1
+                is_hit = n_sc is not None and n_sc >= settings.deepfake_threshold
+                if is_hit:
+                    neighbor_hits += 1
+                neighbor_verifications.append({
+                    "timestamp_s": round(nts, 2),
+                    "status": n_df.get("status"),
+                    "prediction": n_df.get("prediction"),
+                    "df_score": round(n_sc, 4) if n_sc is not None else None,
+                    "corroborates": is_hit,
+                })
+            if neighbor_hits == 0:
+                frame_records[fi]["category"] = "inconclusive"
+                logger.info(
+                    "Downgraded isolated single-frame facial flag at t=%.2fs in %s (0/%d neighbor hits).",
+                    target_ts, analysis_id[:8], neighbor_tested,
+                )
 
         session.progress = 90
         session.progress_stage = "Aggregating suspicious intervals..."
@@ -882,7 +943,9 @@ def _run_video_job(
                             ],
                         }
                     else:
-                        a_res, a_segs = predict_audio_segments(wav, sr=ameta["analysis_sample_rate"])
+                        a_res, a_segs = predict_audio_segments(
+                            wav, sr=ameta["analysis_sample_rate"], analysis_mode=analysis_mode
+                        )
                         db.add(AnalysisResult(analysis_id=session.id, **a_res))
                         if a_res["status"] == "unavailable":
                             embedded_audio = {
@@ -916,6 +979,9 @@ def _run_video_job(
                                 "inconclusive_duration_s": round(audio_inc_dur, 2),
                                 "no_anomaly_duration_s": round(audio_no_anom_dur, 2),
                                 "speech_activity": vad,
+                                "audio_domain": a_res["result_data"].get("audio_domain"),
+                                "domain_warning": a_res["result_data"].get("domain_warning"),
+                                "analysis_mode": analysis_mode,
                                 "segments": a_segs,
                             }
             except Exception as aexc:
@@ -951,12 +1017,16 @@ def _run_video_job(
             **vmeta,
             **({"sha256": prev_sha} if prev_sha else {}),
             "sample_fps": sample_fps,
+            "analysis_mode": analysis_mode,
+            "video_dna_version": settings.video_dna_version,
             "aspect_crops_enabled": settings.video_use_aspect_crops,
             "analyze_audio_requested": bool(analyze_audio),
             "analyzed_frames": total,
             "flagged_frames": flagged_frames,
             "inconclusive_frames": inconclusive_frames,
             "frames_with_faces": faces_found_frames,
+            "rejected_face_candidates": rejected_face_count_total,
+            "neighbor_face_verifications": neighbor_verifications,
             "scene_count": len(scene_boundaries),
             "scene_boundaries_s": scene_boundaries,
             "suspicious_duration_s": round(min(duration_s, suspicious_duration), 2),
@@ -1025,6 +1095,7 @@ def reanalyze_session(
     db: Session,
     workspace_id: str,
     source_session: AnalysisSession,
+    analysis_mode: str = "standard",
 ) -> AnalysisSession:
     """
     Re-run the latest active detection pipeline on a saved session's original uploaded
@@ -1080,6 +1151,7 @@ def reanalyze_session(
             root_analysis_id=root_id,
             revision_number=next_rev,
             root_title=root_title,
+            analysis_mode=analysis_mode,
         )
     elif source_session.media_type == "video":
         return enqueue_video_analysis(
@@ -1092,6 +1164,7 @@ def reanalyze_session(
             root_analysis_id=root_id,
             revision_number=next_rev,
             root_title=root_title,
+            analysis_mode=analysis_mode,
         )
     elif source_session.media_type == "audio":
         return run_audio_analysis(
@@ -1104,6 +1177,7 @@ def reanalyze_session(
             root_analysis_id=root_id,
             revision_number=next_rev,
             root_title=root_title,
+            analysis_mode=analysis_mode,
         )
     else:
         raise ValueError(f"Re-analysis is not yet available for media type '{source_session.media_type}'.")
@@ -1120,8 +1194,10 @@ def run_audio_analysis(
     root_analysis_id: Optional[str] = None,
     revision_number: int = 1,
     root_title: Optional[str] = None,
+    analysis_mode: str = "standard",
 ) -> AnalysisSession:
-    """Run genuine XLS-R audio deepfake detection + speech/silence check + waveform/spectrogram."""
+    """Run genuine XLS-R audio deepfake detection + domain check + waveform/spectrogram."""
+    mode = "advanced" if (analysis_mode or "").lower() == "advanced" else "standard"
     from app.audio.pipeline import (
         analyze_speech_activity,
         decode_audio_to_16k_mono,
@@ -1278,8 +1354,10 @@ def run_audio_analysis(
             db.refresh(session)
             return session
 
-        # Run genuine XLS-R segmented inference
-        audio_res, seg_records = predict_audio_segments(wav, sr=ameta["analysis_sample_rate"])
+        # Run genuine XLS-R segmented inference with acoustic domain check
+        audio_res, seg_records = predict_audio_segments(
+            wav, sr=ameta["analysis_sample_rate"], analysis_mode=mode
+        )
         db.add(AnalysisResult(analysis_id=session.id, **audio_res))
         if audio_res["status"] == "unavailable":
             session.status = "failed"

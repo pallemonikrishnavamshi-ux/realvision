@@ -90,80 +90,163 @@ def build_image_explanation(
             f"AI-generated image detector was unavailable: {ai_result.get('result_data', {}).get('error', 'unknown error')}."
         )
 
-    # 2. Localized regional & person-region evidence
+    # 2. Localized regional & person-region evidence (with secondary CF cross-verification)
     regional_flagged = False
+    regional_inconclusive = False
     if regional_stats and regional_stats.get("enabled"):
         n_tiles = regional_stats.get("tiles_analyzed", 0)
         n_persons = regional_stats.get("persons_located", 0)
         n_flag = regional_stats.get("flagged_region_count", 0)
+        n_corr = regional_stats.get("corroborated_region_count", 0)
+        n_uncorr = regional_stats.get("uncorroborated_region_count", 0)
+        verifier_used = bool(regional_stats.get("secondary_verifier_used"))
+        max_cf = regional_stats.get("max_secondary_cf_score")
         peak_score = regional_stats.get("max_region_score")
         peak_label = regional_stats.get("max_region_label")
         peak_bbox = regional_stats.get("max_region_bbox")
         spread = float(regional_stats.get("score_spread", 0.0))
-        r_thr = float(regional_stats.get("threshold", 0.45))
+        r_thr = float(regional_stats.get("threshold", 0.50))
 
-        # Require stronger multi-region evidence (or high single-region peak >= 0.62)
-        # to reduce false positives on authentic text/UI/sky crops.
-        strong_regional = (n_flag >= 2) or (peak_score is not None and peak_score >= 0.62)
-        if strong_regional and peak_score is not None:
-            regional_flagged = True
-            flags.append("potential_localized_manipulation")
-            findings.append(
-                f"Regional multi-scale scan ({n_tiles} overlapping tiles, {n_persons} person box(es)) flagged "
-                f"{n_flag} elevated region(s); peak region '{peak_label}' scored {peak_score * 100:.1f}% "
-                f"(bbox {peak_bbox}, regional threshold {r_thr:.2f})."
-            )
-            supporting_evidence.append(
-                f"Regional detector score spread across tiles was {spread * 100:.1f} percentage points (peak: {peak_score * 100:.1f}%)."
-            )
-            if summary_score is None or peak_score > summary_score:
-                summary_score = peak_score
-        else:
-            supporting_evidence.append(
-                f"Regional scan across {n_tiles} overlapping tiles ({n_persons} person box(es)) found insufficient localized evidence "
-                f"({n_flag} tile(s) ≥ {r_thr:.2f}, peak: {peak_score * 100:.1f}%)." if peak_score is not None else f"Regional scan analyzed {n_tiles} tiles."
-            )
+        trad_ela_elev = bool(ela_stats and ela_stats.get("outlier_block_ratio", 0) > 0.08 and ela_stats.get("block_cv", 0) > 0.75)
+        trad_noise_elev = bool(noise_stats and noise_stats.get("outlier_block_ratio", 0) > 0.12)
+        trad_elev = trad_ela_elev or trad_noise_elev
 
-        for p in regional_stats.get("persons") or []:
-            supporting_evidence.append(
-                f"Person #{p['person_index']} located (locator conf {p['locator_confidence'] * 100:.0f}%): "
-                f"full-body synthetic score {p['person_score'] * 100:.1f}%, upper-body score {p['upper_body_score'] * 100:.1f}%."
-            )
-
-    # 3. Facial deepfake detector
-    if deepfake_result:
-        st = deepfake_result.get("status")
-        if st == "completed":
-            pred = deepfake_result.get("prediction")
-            rd = deepfake_result.get("result_data", {}) or {}
-            fake_prob = float(rd.get("fake_probability", 0.0))
-            face_count = rd.get("faces_detected", 1)
-            detector = rd.get("face_detector", "haar")
-            if pred == "potential_facial_manipulation":
-                flags.append("potential_facial_manipulation")
+        if verifier_used:
+            # Corroborated evidence rule: primary SMOGY crop flag confirmed by high-precision CF ViT-Small
+            # (or standalone CF >= 0.65 on any crop, since CF achieved 0.0% FPR in benchmark).
+            if n_corr >= 1 or (max_cf is not None and max_cf >= 0.65):
+                regional_flagged = True
+                flags.append("potential_localized_manipulation")
                 findings.append(
-                    f"Facial deepfake detector ({deepfake_result['model_name']}) flagged the primary detected face "
-                    f"(score: {fake_prob * 100:.1f}%, {face_count} face(s), detector: {detector})."
+                    f"Regional multi-scale scan ({n_tiles} tiles, {n_persons} person box(es)) detected corroborated localized "
+                    f"anomaly ({n_corr} corroborated region(s); primary peak '{peak_label}' {peak_score * 100:.1f}%, "
+                    f"secondary CommunityForensics peak {(max_cf or 0.0) * 100:.1f}%)."
                 )
                 supporting_evidence.append(
-                    f"EfficientNet-B4 facial detector scored the cropped face at {fake_prob:.4f} (threshold: {deepfake_result['threshold']:.2f})."
+                    f"Two independent detectors corroborated elevated regional signal (spread {spread * 100:.1f} pp)."
                 )
-                if summary_score is None or fake_prob > summary_score:
-                    summary_score = fake_prob
+                if summary_score is None or (peak_score is not None and peak_score > summary_score):
+                    summary_score = max(float(peak_score or 0.0), float(max_cf or 0.0))
+            elif n_uncorr >= 1:
+                # SMOGY alone spiked on crops while global is calm — check CF & traditional forensics
+                if (max_cf is not None and max_cf >= 0.20) or trad_elev:
+                    regional_inconclusive = True
+                    inconclusive = True
+                    findings.append(
+                        f"Regional scan showed uncorroborated disagreement: primary detector flagged {n_uncorr} crop(s) "
+                        f"(peak {peak_score * 100:.1f}%), secondary CommunityForensics peaked at {(max_cf or 0.0) * 100:.1f}% "
+                        f"with {'elevated' if trad_elev else 'consistent'} traditional cues."
+                    )
+                else:
+                    # High-certainty uncorroborated crop artifact (e.g., low-light / dark / tight real-photo tiles)
+                    findings.append(
+                        f"Primary regional crop scan raised {n_uncorr} uncorroborated spike(s) (peak {peak_score * 100:.1f}%), "
+                        f"but independent CommunityForensics ViT-Small ({(max_cf or 0.0) * 100:.1f}% max) and traditional "
+                        "ELA/FFT/Noise cues did not corroborate manipulation."
+                    )
+                    limitations.append(
+                        "Full-image synthetic classifiers can produce false spikes on cropped night/low-light/patterned regions; "
+                        "secondary cross-model verification suppressed this uncorroborated crop artifact."
+                    )
+                supporting_evidence.append(
+                    f"Regional cross-verification: {n_flag} primary flag(s), 0 corroborated by CF ViT-Small "
+                    f"(max CF {(max_cf or 0.0) * 100:.1f}%)."
+                )
+            else:
+                supporting_evidence.append(
+                    f"Regional scan across {n_tiles} overlapping tiles ({n_persons} person box(es)) found no elevated localized regions."
+                )
+        else:
+            # Legacy single-model fallback (only when CF secondary verifier is disabled)
+            strong_regional = (n_flag >= 2) and trad_elev
+            if strong_regional and peak_score is not None:
+                regional_flagged = True
+                flags.append("potential_localized_manipulation")
+                findings.append(
+                    f"Regional multi-scale scan ({n_tiles} tiles, {n_persons} person box(es)) flagged "
+                    f"{n_flag} elevated region(s) alongside elevated ELA/noise cues; peak '{peak_label}' scored {peak_score * 100:.1f}%."
+                )
+            elif n_flag >= 1:
+                regional_inconclusive = True
+                inconclusive = True
+                findings.append(
+                    f"Regional scan showed {n_flag} unverified crop spike(s) (peak {(peak_score or 0.0) * 100:.1f}%) without secondary verifier confirmation."
+                )
+            else:
+                supporting_evidence.append(
+                    f"Regional scan across {n_tiles} overlapping tiles ({n_persons} person box(es)) found no elevated regions."
+                )
+
+        for p in regional_stats.get("persons") or []:
+            cf_note = (
+                f", secondary CF {p['upper_body_secondary_cf_score'] * 100:.1f}%"
+                if p.get("upper_body_secondary_cf_score") is not None
+                else ""
+            )
+            supporting_evidence.append(
+                f"Person #{p['person_index']} located (locator conf {p['locator_confidence'] * 100:.0f}%): "
+                f"full-body score {p['person_score'] * 100:.1f}%, upper-body score {p['upper_body_score'] * 100:.1f}%{cf_note}."
+            )
+
+    # 3. Facial deepfake detector (YuNet 5-landmark + face quality assessment)
+    if deepfake_result:
+        st = deepfake_result.get("status")
+        rd = deepfake_result.get("result_data", {}) or {}
+        rej_n = int(rd.get("rejected_faces", 0) or 0)
+        if st == "completed":
+            pred = deepfake_result.get("prediction")
+            fake_prob = float(rd.get("fake_probability", 0.0))
+            face_count = rd.get("faces_detected", 1)
+            detector = rd.get("face_detector", "opencv_yunet_2023mar")
+            fq = rd.get("primary_face_quality") or {}
+            q_label = fq.get("quality_status", "valid")
+            rej_note = f", {rej_n} rejected as low-quality/profile" if rej_n else ""
+            if pred == "potential_facial_manipulation":
+                if q_label == "low_quality":
+                    # Small/low-res/borderline-pose face upscaled heavily for EfficientNet-B4 (380x380)
+                    # must NOT alone trigger a high-certainty facial manipulation verdict.
+                    inconclusive = True
+                    findings.append(
+                        f"Facial deepfake detector scored a low-quality face crop at {fake_prob * 100:.1f}% "
+                        f"(detector: {detector}, {face_count} usable face(s){rej_note}). "
+                        "Because small/low-sharpness/angled faces are heavily upscaled for EfficientNet-B4, "
+                        "this result is treated as inconclusive rather than confirmed facial manipulation."
+                    )
+                    supporting_evidence.append(
+                        f"Face quality gate downgraded facial score {fake_prob:.4f} to inconclusive: "
+                        + "; ".join(fq.get("reasons") or ["borderline crop quality"])
+                    )
+                else:
+                    flags.append("potential_facial_manipulation")
+                    findings.append(
+                        f"Facial deepfake detector ({deepfake_result['model_name']}) flagged the primary detected face "
+                        f"(score: {fake_prob * 100:.1f}%, quality: {q_label}, {face_count} usable face(s){rej_note}, detector: {detector})."
+                    )
+                    supporting_evidence.append(
+                        f"EfficientNet-B4 facial detector scored the quality-verified face crop at {fake_prob:.4f} (threshold: {deepfake_result['threshold']:.2f})."
+                    )
+                    if summary_score is None or fake_prob > summary_score:
+                        summary_score = fake_prob
             elif pred == "inconclusive":
                 inconclusive = True
                 findings.append(
-                    f"Facial deepfake detector returned an inconclusive score ({fake_prob * 100:.1f}%) on the detected face."
+                    f"Facial deepfake detector returned an inconclusive score ({fake_prob * 100:.1f}%, quality: {q_label}) on the detected face."
                 )
             else:
                 findings.append(
-                    f"Facial deepfake detector found no face-swap anomaly on the detected face "
-                    f"(deepfake score: {fake_prob * 100:.1f}%, detector: {detector}). Note: face-swap detectors do not catch every AI-inserted person."
+                    f"Facial deepfake detector found no face-swap anomaly on the primary usable face "
+                    f"(deepfake score: {fake_prob * 100:.1f}%, quality: {q_label}, {face_count} usable face(s){rej_note}, detector: {detector})."
                 )
         elif st == "not_applicable":
-            findings.append(
-                "Facial deepfake detection was skipped (Not Applicable) because no usable human face was detected."
-            )
+            if deepfake_result.get("prediction") == "insufficient_quality":
+                findings.append(
+                    f"Facial deepfake detection was skipped (Insufficient Quality): {rej_n} candidate face(s) failed "
+                    "resolution, blur, or head-pose quality checks."
+                )
+            else:
+                findings.append(
+                    "Facial deepfake detection was skipped (Not Applicable) because no usable human face was detected."
+                )
 
     # 4. Traditional forensic cues
     if ela_stats:
@@ -210,7 +293,7 @@ def build_image_explanation(
     elif regional_flagged:
         verdict = "potential_localized_manipulation"
         headline = "Potential Localized Manipulation / Regional Anomaly"
-    elif global_inconclusive or inconclusive:
+    elif global_inconclusive or regional_inconclusive or inconclusive:
         verdict = "inconclusive"
         headline = "Inconclusive — Borderline Detector Signal"
     else:

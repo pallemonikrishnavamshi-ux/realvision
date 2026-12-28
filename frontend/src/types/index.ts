@@ -1,4 +1,5 @@
 export type MediaType = 'image' | 'video' | 'audio';
+export type AnalysisMode = 'standard' | 'advanced';
 
 export interface AnalysisResult {
   id: string;
@@ -252,6 +253,20 @@ export interface HealthPayload {
   service: string;
   version: string;
   environment: string;
+  storage_backend?: string;
+  engines?: {
+    pixel_dna?: string;
+    video_dna?: string;
+    audio_dna?: string;
+    sync_dna?: string;
+  };
+  capabilities?: {
+    analysis_modes?: string[];
+    face_detector?: string;
+    regional_secondary_verifier?: boolean;
+    pixel_forgery_localization?: string;
+    lip_sync_detection?: string;
+  };
   limits: {
     max_image_size_mb: number;
     max_video_size_mb: number;

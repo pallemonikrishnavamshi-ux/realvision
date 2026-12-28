@@ -34,25 +34,30 @@ function AppShell() {
 
   useEffect(() => {
     let active = true;
-    api
-      .initWorkspace()
-      .catch(() => {})
-      .finally(() => {
-        api
-          .health()
-          .then((h) => {
-            if (!active) return;
-            setHealth(h);
-            setBackendStatus('online');
-          })
-          .catch(() => {
-            if (!active) return;
-            setBackendStatus('offline');
-          });
-        refreshHistory();
-      });
+    let timer: number | null = null;
+    let delayMs = 15000;
+
+    const probe = async (isInitial: boolean) => {
+      try {
+        if (isInitial) await api.initWorkspace().catch(() => {});
+        const h = await api.health();
+        if (!active) return;
+        setHealth(h);
+        setBackendStatus('online');
+        delayMs = 15000;
+        if (isInitial) refreshHistory();
+      } catch {
+        if (!active) return;
+        setBackendStatus('offline');
+        timer = window.setTimeout(() => probe(false), delayMs);
+        delayMs = Math.min(60000, delayMs * 2);
+      }
+    };
+
+    probe(true);
     return () => {
       active = false;
+      if (timer) window.clearTimeout(timer);
     };
   }, [refreshHistory]);
 
@@ -106,7 +111,7 @@ function AppShell() {
     >
       {backendStatus === 'offline' && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-          Backend inference server is waking up or unreachable (free-tier cold starts can take 30–60s).{' '}
+          The REALVISION AI analysis server is temporarily unavailable. Please try again later.{' '}
           <button
             type="button"
             onClick={() => {
@@ -122,7 +127,7 @@ function AppShell() {
             }}
             className="ml-1 font-semibold underline hover:no-underline"
           >
-            Retry connection
+            Retry Connection
           </button>
         </div>
       )}

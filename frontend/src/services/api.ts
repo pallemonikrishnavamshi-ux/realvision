@@ -1,5 +1,6 @@
 import {
   AnalysisDetail,
+  AnalysisMode,
   AnalysisSummary,
   HealthPayload,
   JobStatus,
@@ -136,8 +137,8 @@ export const api = {
     return handleResponse(res);
   },
 
-  async reanalyze(id: string): Promise<ReanalyzeResponse> {
-    const res = await fetch(`${BASE}/api/analyses/${id}/reanalyze`, {
+  async reanalyze(id: string, analysisMode: AnalysisMode = 'standard'): Promise<ReanalyzeResponse> {
+    const res = await fetch(`${BASE}/api/analyses/${id}/reanalyze?analysis_mode=${encodeURIComponent(analysisMode)}`, {
       method: 'POST',
       credentials: 'include',
       headers: getWorkspaceHeaders(),
@@ -164,11 +165,18 @@ export const api = {
     return handleResponse(res);
   },
 
-  async analyzeImage(file: File, signal?: AbortSignal, customTitle?: string): Promise<AnalysisDetail> {
+  async analyzeImage(
+    file: File,
+    signal?: AbortSignal,
+    customTitle?: string,
+    analysisMode: AnalysisMode = 'standard'
+  ): Promise<AnalysisDetail> {
     const form = new FormData();
     form.append('file', file);
-    const qs = customTitle?.trim() ? `?title=${encodeURIComponent(customTitle.trim())}` : '';
-    const res = await fetch(`${BASE}/api/analysis/image${qs}`, {
+    const params = new URLSearchParams();
+    if (customTitle?.trim()) params.set('title', customTitle.trim());
+    params.set('analysis_mode', analysisMode);
+    const res = await fetch(`${BASE}/api/analysis/image?${params.toString()}`, {
       method: 'POST',
       credentials: 'include',
       headers: getWorkspaceHeaders(),
@@ -182,13 +190,15 @@ export const api = {
     file: File,
     signal?: AbortSignal,
     customTitle?: string,
-    analyzeAudio = true
+    analyzeAudio = true,
+    analysisMode: AnalysisMode = 'standard'
   ): Promise<JobStatus> {
     const form = new FormData();
     form.append('file', file);
     const params = new URLSearchParams();
     if (customTitle?.trim()) params.set('title', customTitle.trim());
     params.set('analyze_audio', String(analyzeAudio));
+    params.set('analysis_mode', analysisMode);
     const res = await fetch(`${BASE}/api/analysis/video?${params.toString()}`, {
       method: 'POST',
       credentials: 'include',
@@ -199,11 +209,18 @@ export const api = {
     return handleResponse(res);
   },
 
-  async analyzeAudio(file: File, signal?: AbortSignal, customTitle?: string): Promise<AnalysisDetail> {
+  async analyzeAudio(
+    file: File,
+    signal?: AbortSignal,
+    customTitle?: string,
+    analysisMode: AnalysisMode = 'standard'
+  ): Promise<AnalysisDetail> {
     const form = new FormData();
     form.append('file', file);
-    const qs = customTitle?.trim() ? `?title=${encodeURIComponent(customTitle.trim())}` : '';
-    const res = await fetch(`${BASE}/api/analysis/audio${qs}`, {
+    const params = new URLSearchParams();
+    if (customTitle?.trim()) params.set('title', customTitle.trim());
+    params.set('analysis_mode', analysisMode);
+    const res = await fetch(`${BASE}/api/analysis/audio?${params.toString()}`, {
       method: 'POST',
       credentials: 'include',
       headers: getWorkspaceHeaders(),

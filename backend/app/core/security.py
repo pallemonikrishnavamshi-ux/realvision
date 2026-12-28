@@ -154,12 +154,18 @@ def get_or_create_workspace_id(request: Request, response: Response) -> Tuple[st
     # only if no cookie exists? Better: always issue a cryptographically signed cookie.
     workspace_id = uuid.uuid4().hex
     signed = _sign_workspace(workspace_id)
+    samesite_val = settings.workspace_cookie_samesite.lower()
+    if samesite_val not in ("lax", "strict", "none"):
+        samesite_val = "lax"
+    # Browsers require Secure=True when SameSite=None
+    secure_val = settings.workspace_cookie_secure or (samesite_val == "none")
+
     response.set_cookie(
         key=settings.workspace_cookie_name,
         value=signed,
         httponly=True,
-        samesite="lax",
-        secure=settings.workspace_cookie_secure,
+        samesite=samesite_val,
+        secure=secure_val,
         max_age=60 * 60 * 24 * 30,  # 30 days
         path="/",
     )
@@ -167,7 +173,7 @@ def get_or_create_workspace_id(request: Request, response: Response) -> Tuple[st
     return workspace_id, True
 
 
-def require_workspace_id(request: Request) -> Optional[str]:
+def require_workspace_id(request: Request, allow_query: bool = False) -> Optional[str]:
     """Extract a verified workspace_id without minting a new one."""
     settings = get_settings()
     token = request.cookies.get(settings.workspace_cookie_name)
@@ -175,4 +181,10 @@ def require_workspace_id(request: Request) -> Optional[str]:
     if ws:
         return ws
     hdr = request.headers.get(settings.workspace_header_name)
-    return _verify_workspace_token(hdr)
+    ws = _verify_workspace_token(hdr)
+    if ws:
+        return ws
+    if allow_query:
+        qtok = request.query_params.get("ws")
+        return _verify_workspace_token(qtok)
+    return None

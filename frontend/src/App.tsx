@@ -17,6 +17,7 @@ function AppShell() {
   const navigate = useNavigate();
 
   const [health, setHealth] = useState<HealthPayload | null>(null);
+  const [backendStatus, setBackendStatus] = useState<'connecting' | 'online' | 'offline'>('connecting');
   const [history, setHistory] = useState<AnalysisSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [pageTitle, setPageTitle] = useState('New Analysis');
@@ -32,10 +33,27 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
-    api.initWorkspace().finally(() => {
-      api.health().then(setHealth).catch(() => {});
-      refreshHistory();
-    });
+    let active = true;
+    api
+      .initWorkspace()
+      .catch(() => {})
+      .finally(() => {
+        api
+          .health()
+          .then((h) => {
+            if (!active) return;
+            setHealth(h);
+            setBackendStatus('online');
+          })
+          .catch(() => {
+            if (!active) return;
+            setBackendStatus('offline');
+          });
+        refreshHistory();
+      });
+    return () => {
+      active = false;
+    };
   }, [refreshHistory]);
 
   useEffect(() => {
@@ -82,10 +100,32 @@ function AppShell() {
       onRenameSession={handleRename}
       onDeleteSession={handleDelete}
       onReanalyzeSession={handleReanalyze}
-      audioEnabled={Boolean(health?.limits.audio_enabled)}
+      audioEnabled={health ? Boolean(health.limits.audio_enabled) : true}
       dark={dark}
       onToggleTheme={toggle}
     >
+      {backendStatus === 'offline' && (
+        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+          Backend inference server is waking up or unreachable (free-tier cold starts can take 30–60s).{' '}
+          <button
+            type="button"
+            onClick={() => {
+              setBackendStatus('connecting');
+              api
+                .health()
+                .then((h) => {
+                  setHealth(h);
+                  setBackendStatus('online');
+                  refreshHistory(searchQuery);
+                })
+                .catch(() => setBackendStatus('offline'));
+            }}
+            className="ml-1 font-semibold underline hover:no-underline"
+          >
+            Retry connection
+          </button>
+        </div>
+      )}
       <ErrorBoundary resetKey={location.pathname} fallbackTitle="Unable to render this view">
         <Routes>
           <Route

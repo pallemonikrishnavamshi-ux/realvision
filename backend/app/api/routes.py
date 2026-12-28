@@ -660,7 +660,7 @@ def get_analysis_media(
     request: Request = None,
     db: Session = Depends(get_db),
 ):
-    ws_id = require_workspace_id(request)
+    ws_id = require_workspace_id(request, allow_query=True)
     if not ws_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Media not found.")
     session = (

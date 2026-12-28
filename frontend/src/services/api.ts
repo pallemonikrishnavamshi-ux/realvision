@@ -22,14 +22,46 @@ export class DuplicateTitleApiError extends Error {
 }
 
 const BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '');
+const WS_STORAGE_KEY = 'realvision_workspace_token';
+
+function getWorkspaceHeaders(): Record<string, string> {
+  try {
+    const tok = localStorage.getItem(WS_STORAGE_KEY);
+    return tok ? { 'X-TruePixel-Workspace': tok } : {};
+  } catch {
+    return {};
+  }
+}
+
+function captureWorkspaceHeader(res: Response): void {
+  try {
+    const tok = res.headers.get('X-TruePixel-Workspace');
+    if (tok) localStorage.setItem(WS_STORAGE_KEY, tok);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function resolveApiUrl(path: string | null | undefined): string {
   if (!path) return '';
   if (path.startsWith('http://') || path.startsWith('https://')) return path;
-  return `${BASE}${path}`;
+  const full = `${BASE}${path}`;
+  if (BASE) {
+    try {
+      const tok = localStorage.getItem(WS_STORAGE_KEY);
+      if (tok && !full.includes('ws=')) {
+        const sep = full.includes('?') ? '&' : '?';
+        return `${full}${sep}ws=${encodeURIComponent(tok)}`;
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return full;
 }
 
 async function handleResponse<T>(res: Response): Promise<T> {
+  captureWorkspaceHeader(res);
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
@@ -53,12 +85,17 @@ async function handleResponse<T>(res: Response): Promise<T> {
 
 export const api = {
   async health(): Promise<HealthPayload> {
-    const res = await fetch(`${BASE}/health`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/health`, { credentials: 'include', headers: getWorkspaceHeaders() });
     return handleResponse<HealthPayload>(res);
   },
 
   async initWorkspace(): Promise<void> {
-    await fetch(`${BASE}/api/workspace/init`, { method: 'POST', credentials: 'include' });
+    const res = await fetch(`${BASE}/api/workspace/init`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: getWorkspaceHeaders(),
+    });
+    captureWorkspaceHeader(res);
   },
 
   async listAnalyses(q?: string, mediaType?: MediaType): Promise<{ items: AnalysisSummary[]; total: number }> {
@@ -66,24 +103,36 @@ export const api = {
     if (q?.trim()) params.set('q', q.trim());
     if (mediaType) params.set('media_type', mediaType);
     const qs = params.toString();
-    const res = await fetch(`${BASE}/api/analyses${qs ? `?${qs}` : ''}`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/api/analyses${qs ? `?${qs}` : ''}`, {
+      credentials: 'include',
+      headers: getWorkspaceHeaders(),
+    });
     return handleResponse(res);
   },
 
   async checkTitle(title: string, mediaType: MediaType, excludeId?: string): Promise<TitleCheckResponse> {
     const params = new URLSearchParams({ title, media_type: mediaType });
     if (excludeId) params.set('exclude_id', excludeId);
-    const res = await fetch(`${BASE}/api/analyses/check-title?${params.toString()}`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/api/analyses/check-title?${params.toString()}`, {
+      credentials: 'include',
+      headers: getWorkspaceHeaders(),
+    });
     return handleResponse(res);
   },
 
   async getAnalysis(id: string): Promise<AnalysisDetail> {
-    const res = await fetch(`${BASE}/api/analyses/${id}`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/api/analyses/${id}`, {
+      credentials: 'include',
+      headers: getWorkspaceHeaders(),
+    });
     return handleResponse(res);
   },
 
   async getRevisions(id: string): Promise<RevisionsResponse> {
-    const res = await fetch(`${BASE}/api/analyses/${id}/revisions`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/api/analyses/${id}/revisions`, {
+      credentials: 'include',
+      headers: getWorkspaceHeaders(),
+    });
     return handleResponse(res);
   },
 
@@ -91,6 +140,7 @@ export const api = {
     const res = await fetch(`${BASE}/api/analyses/${id}/reanalyze`, {
       method: 'POST',
       credentials: 'include',
+      headers: getWorkspaceHeaders(),
     });
     return handleResponse(res);
   },
@@ -99,7 +149,7 @@ export const api = {
     const res = await fetch(`${BASE}/api/analyses/${id}`, {
       method: 'PATCH',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getWorkspaceHeaders() },
       body: JSON.stringify({ title }),
     });
     return handleResponse(res);
@@ -109,6 +159,7 @@ export const api = {
     const res = await fetch(`${BASE}/api/analyses/${id}`, {
       method: 'DELETE',
       credentials: 'include',
+      headers: getWorkspaceHeaders(),
     });
     return handleResponse(res);
   },
@@ -120,6 +171,7 @@ export const api = {
     const res = await fetch(`${BASE}/api/analysis/image${qs}`, {
       method: 'POST',
       credentials: 'include',
+      headers: getWorkspaceHeaders(),
       body: form,
       signal,
     });
@@ -140,6 +192,7 @@ export const api = {
     const res = await fetch(`${BASE}/api/analysis/video?${params.toString()}`, {
       method: 'POST',
       credentials: 'include',
+      headers: getWorkspaceHeaders(),
       body: form,
       signal,
     });
@@ -153,6 +206,7 @@ export const api = {
     const res = await fetch(`${BASE}/api/analysis/audio${qs}`, {
       method: 'POST',
       credentials: 'include',
+      headers: getWorkspaceHeaders(),
       body: form,
       signal,
     });
@@ -160,12 +214,18 @@ export const api = {
   },
 
   async getJob(jobId: string): Promise<JobStatus> {
-    const res = await fetch(`${BASE}/api/jobs/${jobId}`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/api/jobs/${jobId}`, {
+      credentials: 'include',
+      headers: getWorkspaceHeaders(),
+    });
     return handleResponse(res);
   },
 
   async downloadReport(id: string, filename?: string): Promise<void> {
-    const res = await fetch(`${BASE}/api/analyses/${id}/report`, { credentials: 'include' });
+    const res = await fetch(`${BASE}/api/analyses/${id}/report`, {
+      credentials: 'include',
+      headers: getWorkspaceHeaders(),
+    });
     if (!res.ok) {
       let detail = `Failed to download report (${res.status})`;
       try {

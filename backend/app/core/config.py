@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     secret_key: str = "truepixel-dev-secret-change-in-production"
     workspace_cookie_name: str = "truepixel_workspace"
     workspace_cookie_secure: bool = False
+    workspace_cookie_samesite: str = "lax"  # set "none" for cross-origin Vercel <-> HF Spaces over HTTPS
     workspace_header_name: str = "X-TruePixel-Workspace"
 
     # ML Models
@@ -76,10 +77,13 @@ class Settings(BaseSettings):
     max_audio_size_mb: int = 15
     max_audio_duration_seconds: int = 120
 
-    # Storage
+    # Storage ("local" or "supabase")
     storage_backend: str = "local"
     storage_local_dir: str = str(BASE_DIR / "data" / "storage")
     tmp_dir: str = str(BASE_DIR / "data" / "tmp")
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_storage_bucket: str = "realvision-media"
 
     # Evaluation metrics directory
     eval_metrics_dir: str = str(BASE_DIR.parent / "evaluation" / "metrics")

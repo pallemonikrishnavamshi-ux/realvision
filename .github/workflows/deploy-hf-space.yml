@@ -1,0 +1,61 @@
+name: Sync Backend to Hugging Face Space
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/**"
+      - "backend/requirements.txt"
+      - "evaluation/metrics/**"
+      - "deploy/hf_space/**"
+      - ".github/workflows/deploy-hf-space.yml"
+  workflow_dispatch:
+
+jobs:
+  sync-hf-space:
+    name: Push FastAPI Docker backend to HF Space
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check HF secrets configured
+        id: check_secrets
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_REPO: ${{ secrets.HF_SPACE_REPO }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE_REPO" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping HF Space sync because HF_TOKEN or HF_SPACE_REPO GitHub secret is not set yet."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sync staging folder to Hugging Face Space
+        if: steps.check_secrets.outputs.ready == 'true'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE_REPO: ${{ secrets.HF_SPACE_REPO }}
+        run: |
+          mkdir -p /tmp/hf_stage/evaluation
+          cp deploy/hf_space/Dockerfile /tmp/hf_stage/Dockerfile
+          cp deploy/hf_space/README.md /tmp/hf_stage/README.md
+          cp backend/requirements.txt /tmp/hf_stage/requirements.txt
+          cp -r backend/app /tmp/hf_stage/app
+          cp -r evaluation/metrics /tmp/hf_stage/evaluation/metrics
+
+          git clone "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_REPO}" /tmp/hf_repo
+          find /tmp/hf_repo -mindepth 1 -maxdepth 1 ! -name ".git" -exec rm -rf {} +
+          cp -r /tmp/hf_stage/* /tmp/hf_repo/
+
+          cd /tmp/hf_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to sync to HF Space."
+          else
+            git commit -m "Sync REALVISION backend from GitHub ${GITHUB_SHA::7}"
+            git push origin main
+          fi

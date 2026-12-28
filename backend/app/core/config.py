@@ -18,8 +18,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "TRUEPIXEL"
-    app_version: str = "1.0.0"
+    app_name: str = "REALVISION"
+    app_version: str = "2.0.0"
     environment: str = "development"
 
     # Database

@@ -1,4 +1,7 @@
-export function TruePixelLogo({ size = 24 }: { size?: number }) {
+/**
+ * Minimal geometric REALVISION brand mark (optical aperture + verification diamond).
+ */
+export function RealVisionLogo({ size = 24 }: { size?: number }) {
   return (
     <svg
       width={size}
@@ -10,10 +13,17 @@ export function TruePixelLogo({ size = 24 }: { size?: number }) {
       className="shrink-0"
     >
       <rect width="24" height="24" rx="6" fill="#4F46E5" />
-      <rect x="6" y="6" width="5" height="5" rx="1" fill="#FFFFFF" />
-      <rect x="13" y="6" width="5" height="5" rx="1" fill="#FFFFFF" fillOpacity="0.45" />
-      <rect x="6" y="13" width="5" height="5" rx="1" fill="#FFFFFF" fillOpacity="0.45" />
-      <rect x="13" y="13" width="5" height="5" rx="1" fill="#FFFFFF" />
+      <path
+        d="M4.5 12C6.4 8.6 9 7 12 7C15 7 17.6 8.6 19.5 12C17.6 15.4 15 17 12 17C9 17 6.4 15.4 4.5 12Z"
+        stroke="#FFFFFF"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <circle cx="12" cy="12" r="2.7" fill="#FFFFFF" />
+      <circle cx="12" cy="12" r="1.1" fill="#4F46E5" />
     </svg>
   );
 }
+
+/** Backward-compatible export alias. */
+export const TruePixelLogo = RealVisionLogo;

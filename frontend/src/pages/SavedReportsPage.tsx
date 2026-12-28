@@ -59,7 +59,7 @@ export function SavedReportsPage({
     setActionError(null);
     setDownloadingId(item.id);
     try {
-      await api.downloadReport(item.id, `TRUEPIXEL_Report_${item.id.slice(0, 8)}.pdf`);
+      await api.downloadReport(item.id, `REALVISION_Report_${item.id.slice(0, 8)}.pdf`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'PDF download failed.');
     } finally {

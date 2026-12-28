@@ -1,4 +1,4 @@
-"""TRUEPIXEL PDF Forensic Report Generator (ReportLab) — v2 clean wrapping, repeatRows & regional/coverage evidence."""
+"""REALVISION 2.0 PDF Forensic Report Generator (ReportLab) — MediaDNA Intelligence Engine."""
 
 import io
 from datetime import datetime, timezone
@@ -190,8 +190,8 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
         rightMargin=1.6 * cm,
         topMargin=1.6 * cm,
         bottomMargin=1.6 * cm,
-        title=f"TRUEPIXEL Forensic Report — {session.title}",
-        author="TRUEPIXEL / Team Null Pointer",
+        title=f"REALVISION Forensic Report — {session.title}",
+        author="REALVISION 2.0 / Krishna Vamshi",
     )
 
     styles = getSampleStyleSheet()
@@ -208,11 +208,11 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
     # Header
     header_tbl = Table(
         [[
-            Paragraph("TRUEPIXEL", s_brand),
+            Paragraph("REALVISION", s_brand),
             Paragraph(
                 f"<b>Report ID:</b> {report_code}<br/>"
                 f"<b>Generated:</b> {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}<br/>"
-                "<b>Team:</b> Null Pointer",
+                "<b>Developer:</b> Krishna Vamshi (Individual Project)",
                 ParagraphStyle("HR", parent=s_muted, alignment=2),
             ),
         ]],
@@ -220,7 +220,7 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
     )
     header_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story.append(header_tbl)
-    story.append(Paragraph("Explainable AI for Image &amp; Video Authenticity Analysis — Detect · Localize · Explain · Verify", s_sub))
+    story.append(Paragraph("Explainable Multimodal AI for Digital Media Authenticity · MediaDNA Engine — Detect · Localize · Explain · Verify", s_sub))
     story.append(Spacer(1, 5))
     story.append(HRFlowable(width="100%", thickness=1, color=SLATE_200))
     story.append(Spacer(1, 6))
@@ -243,6 +243,8 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
         ["Summary Finding", _format_verdict(session.summary_verdict)],
         ["Peak Synthetic Detector Score", conf_str],
     ]
+    if session.metadata_json and session.metadata_json.get("sha256"):
+        meta_rows.append(["SHA-256 Fingerprint", str(session.metadata_json["sha256"])])
     if session.media_type == "video" and session.metadata_json:
         vm = session.metadata_json
         meta_rows.extend([
@@ -525,6 +527,59 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
                 ft.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
                 story.append(ft)
 
+        # Embedded Audio (AudioDNA) & SyncDNA section for combined video/audio reports
+        emb = (session.metadata_json or {}).get("embedded_audio")
+        if isinstance(emb, dict):
+            story.append(Spacer(1, 8))
+            story.append(Paragraph("<b>Embedded Audio Track (AudioDNA) &amp; SyncDNA</b>", s_body))
+            story.append(Spacer(1, 3))
+            story.append(Paragraph(
+                f"Status: <b>{str(emb.get('status', 'unknown')).replace('_', ' ')}</b>"
+                + (f" · Stream: {emb.get('stream_id')} ({emb.get('stream_info', '')})" if emb.get("stream_id") else "")
+                + (f" · Mean synthetic speech score: {emb['avg_audio_score'] * 100:.1f}%" if isinstance(emb.get("avg_audio_score"), (int, float)) else "")
+                + (f" · {emb.get('reason')}" if emb.get("reason") else ""),
+                s_muted,
+            ))
+            ev_by_type = {e.evidence_type: e for e in session.evidence_items}
+            wf_ev = ev_by_type.get("audio_waveform")
+            sp_ev = ev_by_type.get("audio_spectrogram")
+            wf_img = _safe_rl_image(wf_ev.visualization_key, 8.6 * cm, 3.0 * cm) if wf_ev else None
+            sp_img = _safe_rl_image(sp_ev.visualization_key, 8.6 * cm, 3.0 * cm) if sp_ev else None
+            if wf_img or sp_img:
+                apair = Table(
+                    [
+                        [wf_img or Paragraph("Waveform N/A", s_muted), sp_img or Paragraph("Spectrogram N/A", s_muted)],
+                        [Paragraph("Extracted Audio Waveform", ParagraphStyle("AWF", parent=s_muted, alignment=1)), Paragraph("Extracted Audio Spectrogram", ParagraphStyle("ASP", parent=s_muted, alignment=1))],
+                    ],
+                    colWidths=[8.9 * cm, 8.9 * cm],
+                )
+                apair.setStyle(TableStyle([("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+                story.append(Spacer(1, 4))
+                story.append(apair)
+            asegs = emb.get("segments") or []
+            if asegs:
+                arows = [[Paragraph("Audio Interval", s_hdr), Paragraph("Category", s_hdr), Paragraph("Synthetic Score", s_hdr), Paragraph("Notes", s_hdr)]]
+                for aseg in asegs:
+                    sc = f"{aseg['max_score'] * 100:.1f}%" if isinstance(aseg.get("max_score"), (int, float)) else "Skipped"
+                    arows.append([
+                        Paragraph(f"{_format_ts(float(aseg.get('start_time_s', 0)))} – {_format_ts(float(aseg.get('end_time_s', 0)))}", s_cell),
+                        Paragraph(_format_verdict(aseg.get("category")), s_cell),
+                        Paragraph(sc, s_cell),
+                        Paragraph(str(aseg.get("notes") or ""), s_cell),
+                    ])
+                atbl = Table(arows, colWidths=[3.8 * cm, 4.4 * cm, 2.8 * cm, 6.8 * cm], repeatRows=1)
+                atbl.setStyle(TableStyle([
+                    ("BACKGROUND", (0, 0), (-1, 0), SLATE_900),
+                    ("GRID", (0, 0), (-1, -1), 0.5, SLATE_200),
+                    ("PADDING", (0, 0), (-1, -1), 3.5),
+                ]))
+                story.append(Spacer(1, 4))
+                story.append(atbl)
+            sync = (session.metadata_json or {}).get("sync_dna")
+            if isinstance(sync, dict):
+                story.append(Spacer(1, 3))
+                story.append(Paragraph(f"<b>SyncDNA (Audio-Visual Consistency):</b> {sync.get('status', 'unavailable').title()} — {sync.get('reason', '')}", s_muted))
+
     # 4. Explanations & Disclaimers
     story.append(Paragraph("4. Evidence-Based Explanation &amp; Limitations", s_h2))
     exp = session.explanation_json or {}
@@ -540,9 +595,9 @@ def generate_forensic_pdf(session: AnalysisSession, report_code: str) -> bytes:
     story.append(HRFlowable(width="100%", thickness=0.6, color=SLATE_200))
     story.append(
         Paragraph(
-            "Disclaimer: TRUEPIXEL provides probabilistic AI-assisted forensic indicators. Synthetic detector scores "
-            "do NOT represent the percentage of manipulated pixels or video duration, and do NOT conclusively prove "
-            "authenticity or forgery. Generated by TRUEPIXEL — Team Null Pointer.",
+            "Disclaimer: REALVISION 2.0 (MediaDNA) provides probabilistic AI-assisted forensic indicators. Synthetic detector scores "
+            "do NOT represent the percentage of manipulated pixels, video duration, or audio duration, and do NOT conclusively prove "
+            "authenticity or forgery. Generated by REALVISION 2.0 — Developed by Krishna Vamshi (Individual Project).",
             ParagraphStyle("Disc", parent=s_muted, fontSize=7.2, textColor=SLATE_400),
         )
     )

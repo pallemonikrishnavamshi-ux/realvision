@@ -264,6 +264,7 @@ async def analyze_video(
     response: Response,
     file: UploadFile = File(...),
     title: Optional[str] = Query(default=None, max_length=200),
+    analyze_audio: bool = Query(default=True),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
@@ -299,6 +300,7 @@ async def analyze_video(
             content_type=file.content_type or "video/mp4",
             raw_bytes=raw,
             custom_title=title,
+            analyze_audio=analyze_audio,
         )
     except DuplicateTitleError as exc:
         raise HTTPException(
@@ -743,7 +745,7 @@ def download_report(
             detail="PDF report can only be generated for completed analyses.",
         )
 
-    report_code = f"TP-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+    report_code = f"RV-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
     pdf_bytes = generate_forensic_pdf(session, report_code=report_code)
 
     db.add(
@@ -755,12 +757,12 @@ def download_report(
     )
     db.commit()
 
-    safe_dl = f"TRUEPIXEL_Report_{session.id[:8]}.pdf"
+    safe_dl = f"REALVISION_Report_{session.id[:8]}.pdf"
     return StreamingResponse(
         iter([pdf_bytes]),
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="{safe_dl}"',
-            "X-TruePixel-Report-ID": report_code,
+            "X-RealVision-Report-ID": report_code,
         },
     )

@@ -51,7 +51,8 @@ def test_health_endpoints(client: TestClient):
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "ok"
-    assert body["service"] == "TRUEPIXEL"
+    assert body["service"] == "REALVISION"
+    assert body["version"] == "2.0.0"
 
     rm = client.get("/health/models")
     assert rm.status_code == 200

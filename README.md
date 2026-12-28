@@ -1,105 +1,91 @@
-# TRUEPIXEL
+# REALVISION 2.0 — Explainable Multimodal AI for Digital Media Authenticity
 
-**Explainable AI for Image & Video Authenticity Analysis**  
-*Detect. Localize. Explain. Verify.*
+**Intelligence Engine:** MediaDNA  
+**Developer:** Krishna Vamshi *(Individual Project)*  
+**Tagline:** Detect · Localize · Explain · Verify
 
-**Team:** Null Pointer
+REALVISION 2.0 is a modular, explainable digital media authenticity platform built with **React + Vite + TypeScript + Tailwind CSS** and **FastAPI + SQLAlchemy + PyTorch**. It analyzes **images**, **videos (with embedded audio track extraction)**, and **standalone audio** using genuine pretrained detection models, classical digital forensics, and transparent uncertainty handling.
 
----
-
-## Overview
-
-TRUEPIXEL combines specialized neural detectors, gradient-based explainability, classical digital image forensics, and sampled video timeline analysis inside a minimal, production-oriented workspace.
-
-It addresses four questions:
-1. **WHAT** is suspicious? — Specialized AI-generated & facial deepfake detection.
-2. **WHERE** is it suspicious? — ViT gradient-weighted patch attribution, CNN Grad-CAM (`conv_head`), ELA, and noise-residual maps.
-3. **WHEN** is it suspicious? — Sampled frame analysis aggregated into clickable timeline intervals.
-4. **WHY** is it suspicious? — Evidence-grounded, deterministic explanations with explicit uncertainty and limitations.
-
-> **Important:** TRUEPIXEL reports probabilistic indicators, never conclusive proof of authenticity or forgery.
+> **Important:** Model outputs are probabilistic forensic indicators — not conclusive proof of authenticity or forgery.
 
 ---
 
-## Implemented Architecture
+## MediaDNA Architecture
 
-- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, React Router, Lucide React (`frontend/`)
-- **Backend:** FastAPI, Uvicorn, Pydantic v2, SQLAlchemy 2, ReportLab (`backend/`)
-- **AI/ML Models (MIT License):**
-  - `buildborderless/CommunityForensics-DeepfakeDet-ViT` — ViT-Small (`21.8M` params, `384×384`, 2.7M samples across 4,803 generators)
-  - `Fealtyy/deepfake-detector-efficientnet-b4` — EfficientNet-B4 (`17.7M` params, `224×224` face crop, gated by face detection)
-- **Digital Forensics:** Error Level Analysis (JPEG Q=90), 2D FFT Spectrum (Hann-windowed), privacy-safe EXIF parser (GPS redacted), Laplacian Noise Residual Consistency
-- **Video Processing:** OpenCV frame sampling (`1 fps` default, max `25 MB` / `60 s`)
-- **Database:** SQLite (local dev) / PostgreSQL (production on Render)
-- **Deployment:** Render Blueprint (`render.yaml`) + Backend Docker image (`backend/Dockerfile`)
+```mermaid
+flowchart LR
+  U["Uploaded Media (Image / Video / Audio)"] --> TP["Trust Passport (SHA-256 & Metadata)"]
+  U --> P["PixelDNA (SMOGY Swin-Base + Regional + ELA/FFT/Noise)"]
+  U --> V["VideoDNA (SMOGY @ 1 FPS + EffNet-B4 Face + Scenes)"]
+  U --> A["AudioDNA (XLS-R 53 + Hann VAD + Waveform/Spectrogram)"]
+  V -->|"FFmpeg Default Stream Extract"| A
+  V --> S["SyncDNA (Status: Unavailable - No Validated Lip-Sync Model)"]
+  P --> F["Adaptive Evidence Fusion (Independent Modalities)"]
+  V --> F
+  A --> F
+  F --> C["Confidence Calibration & Uncertainty Shield"]
+  C --> X["Forensic X-Ray UI & REALVISION PDF Report"]
+```
 
 ---
 
-## Local Setup & Execution
+## Active Pretrained Models (Verified)
 
-### Prerequisites
-- Python 3.11 – 3.13
-- Node.js 18+ and npm
+| Engine | Task | Checkpoint ID | License | Params | Threshold | Measured Benchmark |
+|---|---|---|---|---:|---:|---|
+| **PixelDNA / VideoDNA** | AI-generated images & frames | `Smogy/SMOGY-Ai-images-detector` *(rollback: `vit_ensemble`)* | CC-BY-NC-4.0 | 86.75M | `0.50` | Best real-world photos & `video_tst_on_AR.mp4` (`0–6s`); `Hemg n=120`: `50.0%` acc / `0.7299` AUC |
+| **VideoDNA / PixelDNA** | Facial deepfake (face-gated) | `Fealtyy/deepfake-detector-efficientnet-b4` | MIT | 17.55M | `0.50` | `ts0pwo/20K_real_and_deepfake_images` (`n=80`): **`92.5%` acc, `0.9613` AUC** |
+| **AudioDNA** | Synthetic speech (standalone & video-embedded) | `Gustking/wav2vec2-large-xlsr-deepfake-audio-classification` | Apache-2.0 | 315.70M | `0.30` *(±0.08 inc.)* | `garystafford/deepfake-audio-detection`: **`0.9011` pilot AUC** (`n=60`), **`0.8444` group-disjoint test AUC** (`n=60`, `76.7%` acc @ `0.18`) |
+| **SyncDNA** | Lip-sync consistency | *None installed* | — | — | — | Marked **Unavailable** (scores are never fabricated) |
 
-### 1. Backend
+---
+
+## Measured Hardware & Render Requirements
+
+Measured via Win32 `GetProcessMemoryInfo` (actual OS working set including native PyTorch/OpenCV allocations):
+- **Visual only (`SMOGY + EfficientNet-B4`):** **`1,034.7 MB` peak OS RSS** → Render **2 GB RAM (`standard`)** minimum.
+- **Full multimodal (`+ XLS-R 53 audio`):** **`1,946.4 MB` peak OS RSS** → Render **4 GB RAM** recommended if all 3 models load in one container.
+- **Video sampling:** `1 FPS` retained (`6.78s`, `6.0s` flagged on `video_tst_on_AR.mp4`) vs `2 FPS` (`11.90s`, `6.0s` flagged) and `3 FPS` (`30.21s`, `6.0s` flagged).
+
+---
+
+## Quick Start (Windows)
+
+Double-click **`start.bat`** (reuses `backend\.venv` and cached weights, checks port conflicts, verifies `/health`, and opens `http://127.0.0.1:5173/`). Stop servers safely with **`stop.bat`**.
+
+Manual PowerShell commands:
 ```powershell
+# Backend
 cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-API docs: http://127.0.0.1:8000/docs
+.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
 
-### 2. Frontend
-```powershell
+# Frontend
 cd frontend
-npm install
-npm run dev
-```
-App URL: http://localhost:5173
-
-### 3. Run Model Evaluation (Optional)
-Generates genuine held-out metrics, confusion matrices, and latency measurements into `evaluation/metrics/latest_evaluation.json`:
-```powershell
-backend\.venv\Scripts\python.exe evaluation\scripts\evaluate_models.py
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-### 4. Run Automated Tests
-```powershell
-backend\.venv\Scripts\pytest.exe backend\tests -v
-```
+### Local URLs
+- **New Analysis (default `/`):** http://127.0.0.1:5173/
+- **Saved Reports:** http://127.0.0.1:5173/reports
+- **Model Performance:** http://127.0.0.1:5173/performance
+- **About System (MediaDNA):** http://127.0.0.1:5173/about
+- **Backend API:** http://127.0.0.1:8000/
+- **Swagger Docs:** http://127.0.0.1:8000/docs
 
 ---
 
-## Deployment on Render
-
-See [render.yaml](./render.yaml).
-1. Push repository to GitHub (model weights and `.env` are gitignored).
-2. In Render, click **New → Blueprint** and select this repository.
-3. Set `FRONTEND_ORIGIN` on `truepixel-api` to the deployed `truepixel-web` URL.
-4. Set `VITE_API_BASE_URL` on `truepixel-web` to the deployed `truepixel-api` URL.
-5. Note: PyTorch CPU hosting for both neural models requires at least a `standard` (2 GB RAM) Render instance — the free 512 MB tier is insufficient for concurrent ViT + EfficientNet inference.
-
----
-
-## Explicitly Excluded Features
-
-- External media / YouTube / Instagram URL downloading
-- Live webcam or real-time streaming detection
-- Audio deepfake detection
-- Unverified AI generator identification
-- Trained neural splicing-mask detector (general splicing cues rely on traditional ELA, FFT, and noise statistics)
-- Frontend model training
+## Key Features
+- **Default New Analysis landing page** (`/`) defaulting to Image Analysis; explicit deep links (`/analysis/:id`) preserved.
+- **Combined Video + Embedded Audio Analysis** (`Analyze embedded audio track` toggle, enabled by default) reusing AudioDNA with independent aligned timelines, separate duration breakdown donuts, waveform & STFT spectrogram views, and graceful no-audio/corrupted-audio handling.
+- **Re-analysis & Revision History** preserving all previous versions with before/after comparison and in-flight duplicate locking (`HTTP 409`).
+- **Duplicate Name Management** with case-insensitive DB-level uniqueness and dynamic suggestions modal.
+- **Trust Passport** with SHA-256 file fingerprint, privacy-safe EXIF (GPS redacted), container metadata, and downloadable **REALVISION** PDF reports.
+- **Fixed 3-Zone Collapsible Sidebar** (Top: Logo/New/Search · Scrollable Middle: Image/Video/Audio · Bottom Fixed: Saved Reports, Model Performance, About System, Krishna Vamshi).
 
 ---
 
-## Documentation Index
-
-- [ARCHITECTURE.md](./ARCHITECTURE.md)
-- [MODEL_DOCUMENTATION.md](./MODEL_DOCUMENTATION.md)
-- [DATASET_DOCUMENTATION.md](./DATASET_DOCUMENTATION.md)
-- [TECHNICAL_KNOWLEDGE.md](./TECHNICAL_KNOWLEDGE.md)
-- [DEVELOPMENT_PROGRESS.md](./DEVELOPMENT_PROGRESS.md)
-- [TEST_REPORT.md](./TEST_REPORT.md)
+## Known Limitations
+- **Multilingual audio (Telugu/Hindi):** Not yet benchmarked on labeled non-English datasets at scale.
+- **Pixel-level splicing masks:** Dedicated neural localization (e.g., TruFor/CAT-Net) is not integrated; localized cues rely on multi-scale tiles, person crops, ELA, FFT, and noise residuals.
+- **SyncDNA lip-sync:** Unavailable in this CPU release.
+- **Commercial license:** `SMOGY` is `CC-BY-NC-4.0`; set `AI_GEN_BACKEND=vit_ensemble` for commercial rollback considerations.

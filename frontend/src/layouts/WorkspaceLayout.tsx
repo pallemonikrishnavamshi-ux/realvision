@@ -22,7 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { TruePixelLogo } from '../components/Logo';
+import { RealVisionLogo } from '../components/Logo';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { DuplicateNameModal } from '../components/DuplicateNameModal';
 import { api, DuplicateTitleApiError } from '../services/api';
@@ -205,7 +205,7 @@ export function WorkspaceLayout({
     e.preventDefault();
     e.stopPropagation();
     try {
-      await api.downloadReport(item.id, `TRUEPIXEL_Report_${item.id.slice(0, 8)}.pdf`);
+      await api.downloadReport(item.id, `REALVISION_Report_${item.id.slice(0, 8)}.pdf`);
     } catch {
       // handled on analysis detail page if needed
     }
@@ -392,8 +392,8 @@ export function WorkspaceLayout({
           onClick={() => setMobileOpen(false)}
           className="flex items-center gap-2.5 text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100"
         >
-          <TruePixelLogo size={24} />
-          <span>TRUEPIXEL</span>
+          <RealVisionLogo size={24} />
+          <span>REALVISION</span>
         </Link>
         <button
           onClick={() => setMobileOpen(false)}
@@ -500,9 +500,9 @@ export function WorkspaceLayout({
           <div className="flex items-center justify-between">
             <div>
               <div className="text-[12px] font-semibold text-slate-700 dark:text-slate-300">
-                Team Null Pointer
+                Krishna Vamshi
               </div>
-              <div className="text-[11px] text-slate-400">Detect · Localize · Explain · Verify</div>
+              <div className="text-[11px] text-slate-400">Individual Project · MediaDNA 2.0</div>
             </div>
             <button
               onClick={onToggleTheme}

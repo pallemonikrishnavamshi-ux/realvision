@@ -252,3 +252,92 @@ def aggregate_segments(
             group = [rec]
     _flush(group, cur_cat, None)
     return segments
+
+
+def probe_and_extract_audio(video_path: Path, out_wav_path: Path) -> Dict[str, Any]:
+    """
+    Inspect the default embedded audio stream of a video and extract it as 16 kHz mono WAV
+    via bundled `imageio-ffmpeg` while preserving timing offset relative to the video.
+    Never raises on missing/corrupted audio — returns structured status dict instead.
+    """
+    import re
+    import subprocess
+
+    try:
+        import imageio_ffmpeg
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception as exc:
+        return {"has_audio": False, "status": "error", "reason": f"FFmpeg unavailable: {exc}"}
+
+    try:
+        probe = subprocess.run(
+            [ffmpeg_exe, "-hide_banner", "-i", str(video_path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=25,
+        )
+        stderr_txt = probe.stderr.decode("utf-8", "replace")
+    except Exception as exc:
+        return {"has_audio": False, "status": "error", "reason": f"Stream probe failed: {exc}"}
+
+    # Parse all audio streams so we identify the default stream explicitly
+    stream_lines = re.findall(r"Stream #(\d+:\d+).*?: Audio: ([^\r\n]+)", stderr_txt)
+    if not stream_lines:
+        return {
+            "has_audio": False,
+            "status": "no_audio_track",
+            "reason": "No embedded audio track was detected in this video file.",
+            "stream_count": 0,
+        }
+
+    default_id, default_desc = stream_lines[0]
+    try:
+        ext_proc = subprocess.run(
+            [
+                ffmpeg_exe,
+                "-y",
+                "-hide_banner",
+                "-i",
+                str(video_path),
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "wav",
+                str(out_wav_path),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+        if ext_proc.returncode != 0 or not out_wav_path.exists() or out_wav_path.stat().st_size < 44:
+            err_tail = ext_proc.stderr.decode("utf-8", "replace")[-220:]
+            return {
+                "has_audio": True,
+                "status": "error",
+                "stream_id": default_id,
+                "stream_info": default_desc,
+                "stream_count": len(stream_lines),
+                "reason": f"Failed to decode embedded audio stream: {err_tail}",
+            }
+    except Exception as exc:
+        return {
+            "has_audio": True,
+            "status": "error",
+            "stream_id": default_id,
+            "stream_info": default_desc,
+            "stream_count": len(stream_lines),
+            "reason": f"Audio extraction error: {exc}",
+        }
+
+    return {
+        "has_audio": True,
+        "status": "extracted",
+        "stream_id": default_id,
+        "stream_info": default_desc,
+        "stream_count": len(stream_lines),
+    }

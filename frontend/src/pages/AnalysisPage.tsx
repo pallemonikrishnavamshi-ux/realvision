@@ -222,6 +222,43 @@ export function AnalysisPage({
     [data?.media_type, safeVideoSegments, totalDuration]
   );
 
+  // Embedded audio breakdown for combined video/audio analyses (called before early returns!)
+  const embeddedAudio = (safeMeta.embedded_audio && typeof safeMeta.embedded_audio === 'object'
+    ? safeMeta.embedded_audio
+    : null) as Record<string, unknown> | null;
+  const embeddedAudioSegs = useMemo(
+    () =>
+      (Array.isArray(embeddedAudio?.segments) ? embeddedAudio.segments : []).map((s, idx) => ({
+        id: `emb_audio_${idx}`,
+        start_time_s: Number((s as Record<string, unknown>).start_time_s ?? 0),
+        end_time_s: Number((s as Record<string, unknown>).end_time_s ?? 0),
+        category: String((s as Record<string, unknown>).category ?? 'not_analyzed'),
+        frame_count: 1,
+        avg_ai_score: typeof (s as Record<string, unknown>).avg_ai_score === 'number' ? Number((s as Record<string, unknown>).avg_ai_score) : null,
+        avg_deepfake_score: null,
+        max_score: typeof (s as Record<string, unknown>).max_score === 'number' ? Number((s as Record<string, unknown>).max_score) : null,
+        representative_frame_url: null,
+        representative_heatmap_url: null,
+        representative_timestamp_s: Number((s as Record<string, unknown>).start_time_s ?? 0),
+        notes: (s as Record<string, unknown>).notes ? String((s as Record<string, unknown>).notes) : null,
+      })),
+    [embeddedAudio]
+  );
+  const embeddedAudioDur =
+    typeof embeddedAudio?.duration_s === 'number' && embeddedAudio.duration_s > 0
+      ? embeddedAudio.duration_s
+      : totalDuration;
+  const embeddedAudioBreakdown = useMemo(
+    () =>
+      data?.media_type === 'video' && embeddedAudioSegs.length > 0
+        ? computeVideoDurationBreakdown(embeddedAudioSegs, embeddedAudioDur)
+        : [],
+    [data?.media_type, embeddedAudioSegs, embeddedAudioDur]
+  );
+  const syncDna = (safeMeta.sync_dna && typeof safeMeta.sync_dna === 'object'
+    ? safeMeta.sync_dna
+    : null) as Record<string, unknown> | null;
+
   const seekTo = (seg: VideoSegment) => {
     setActiveSegId(seg.id);
     const target = Math.max(0, seg.representative_timestamp_s ?? seg.start_time_s);
@@ -1150,6 +1187,104 @@ export function AnalysisPage({
             )}
           </div>
 
+          {/* Embedded Audio (AudioDNA) & SyncDNA card for Video analyses */}
+          {embeddedAudio && (
+            <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AudioLines className="h-4 w-4 text-[#4F46E5]" />
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Embedded Audio Analysis (AudioDNA)
+                  </h3>
+                </div>
+                <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-medium capitalize text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                  {String(embeddedAudio.status ?? 'unknown').replace(/_/g, ' ')}
+                </span>
+              </div>
+
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {embeddedAudio.stream_id ? (
+                  <>Default stream <code className="font-mono text-[11px]">{String(embeddedAudio.stream_id)}</code> ({String(embeddedAudio.stream_info ?? '')}). </>
+                ) : null}
+                {typeof embeddedAudio.avg_audio_score === 'number' ? (
+                  <>Mean synthetic speech score: <strong className="text-slate-800 dark:text-slate-200">{formatPercent(embeddedAudio.avg_audio_score)}</strong> (independent of visual score). </>
+                ) : null}
+                {embeddedAudio.reason ? String(embeddedAudio.reason) : null}
+              </p>
+
+              {/* Aligned Audio Timeline seeking the main video player */}
+              {embeddedAudioSegs.length > 0 && (
+                <div className="mt-3">
+                  <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>00:00 (Audio track)</span>
+                    <span>Click any audio segment to seek video</span>
+                    <span>{formatTimestamp(embeddedAudioDur)}</span>
+                  </div>
+                  <div className="flex h-6 w-full overflow-hidden rounded-md border border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800">
+                    {embeddedAudioSegs.map((seg) => {
+                      const wPct = embeddedAudioDur > 0 ? ((seg.end_time_s - seg.start_time_s) / embeddedAudioDur) * 100 : 100;
+                      return (
+                        <button
+                          key={seg.id}
+                          onClick={() => seekTo(seg)}
+                          title={`Audio ${formatTimestamp(seg.start_time_s)}–${formatTimestamp(seg.end_time_s)} · ${seg.notes || seg.category}`}
+                          className="h-full transition-opacity hover:opacity-85"
+                          style={{
+                            width: `${Math.max(1.5, wPct)}%`,
+                            backgroundColor: TIMELINE_COLORS[seg.category] || '#94A3B8',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {embeddedAudioBreakdown.length > 0 && (
+                <div className="mt-3">
+                  <VideoDurationDonut
+                    buckets={embeddedAudioBreakdown.map((b) => ({
+                      ...b,
+                      label:
+                        b.key === 'ai_generated'
+                          ? 'Potential synthetic speech'
+                          : b.key === 'no_anomaly'
+                          ? 'No strong speech anomaly'
+                          : b.label,
+                    }))}
+                    totalDurationS={embeddedAudioDur}
+                    onSelectBucket={(b) => {
+                      if (b.firstSegment) seekTo(b.firstSegment);
+                    }}
+                  />
+                </div>
+              )}
+
+              {(evMap.audio_waveform || evMap.audio_spectrogram) && (
+                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                  {evMap.audio_waveform && (
+                    <figure className="space-y-1">
+                      <img src={resolveApiUrl(evMap.audio_waveform.visualization_url)} alt="Embedded Audio Waveform" className="w-full rounded-lg border border-slate-200 bg-[#0F172A] dark:border-slate-800" />
+                      <figcaption className="text-center text-[11px] text-slate-500">Extracted Audio Waveform</figcaption>
+                    </figure>
+                  )}
+                  {evMap.audio_spectrogram && (
+                    <figure className="space-y-1">
+                      <img src={resolveApiUrl(evMap.audio_spectrogram.visualization_url)} alt="Embedded Audio Spectrogram" className="w-full rounded-lg border border-slate-200 bg-[#0F172A] dark:border-slate-800" />
+                      <figcaption className="text-center text-[11px] text-slate-500">Extracted Audio Spectrogram</figcaption>
+                    </figure>
+                  )}
+                </div>
+              )}
+
+              {syncDna && (
+                <div className="mt-3 rounded-lg border border-amber-200/70 bg-amber-50/40 px-3 py-2 text-[11px] text-amber-900/90 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200/90">
+                  <strong>SyncDNA (Audio-Visual Consistency):</strong> {String(syncDna.status ?? 'unavailable').toUpperCase()} — {String(syncDna.reason ?? '')}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Clickable intervals table */}
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
             <div className="mb-3 flex items-center justify-between gap-2">
@@ -1248,6 +1383,36 @@ export function AnalysisPage({
               </div>
             )}
           </div>
+        </section>
+      )}
+
+      {/* Trust Passport (File Integrity & Technical Provenance) */}
+      {data.status === 'completed' && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-[#111827]">
+          <h3 className="mb-2.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Trust Passport — File Integrity &amp; Provenance
+          </h3>
+          <dl className="grid gap-2 text-xs sm:grid-cols-2">
+            <div>
+              <dt className="text-[11px] text-slate-400">Analysis ID</dt>
+              <dd className="break-all font-mono text-[11px] text-slate-800 dark:text-slate-200">{data.id}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] text-slate-400">Revision / Media Type</dt>
+              <dd className="text-slate-800 dark:text-slate-200">
+                Rev {data.revision_number ?? 1} · {data.media_type.toUpperCase()} · {formatBytes(data.file_size_bytes)}
+              </dd>
+            </div>
+            {typeof safeMeta.sha256 === 'string' && (
+              <div className="sm:col-span-2">
+                <dt className="text-[11px] text-slate-400">SHA-256 File Fingerprint</dt>
+                <dd className="break-all font-mono text-[11px] text-slate-800 dark:text-slate-200">{safeMeta.sha256}</dd>
+              </div>
+            )}
+          </dl>
+          <p className="mt-2 text-[11px] text-slate-400">
+            File integrity verifies the exact bytes analyzed; it does not by itself prove content authenticity.
+          </p>
         </section>
       )}
 

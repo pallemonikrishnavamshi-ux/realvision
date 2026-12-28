@@ -1,5 +1,6 @@
 """Core analysis orchestration service (image analysis, background video jobs, DTO mapping)."""
 
+import hashlib
 import io
 import logging
 import threading
@@ -52,6 +53,7 @@ from app.video.pipeline import (
     detect_scene_boundaries,
     encode_thumbnail_jpeg,
     inspect_video_metadata,
+    probe_and_extract_audio,
     sample_video_frames,
 )
 
@@ -277,6 +279,7 @@ def run_image_analysis(
             "height": pil_img.height,
             "format": orig_format,
             "mode": pil_raw.mode,
+            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
         },
         parent_analysis_id=parent_analysis_id,
         root_analysis_id=root_analysis_id or analysis_id,
@@ -500,6 +503,7 @@ def enqueue_video_analysis(
     root_analysis_id: Optional[str] = None,
     revision_number: int = 1,
     root_title: Optional[str] = None,
+    analyze_audio: bool = True,
 ) -> AnalysisSession:
     settings = get_settings()
     safe_orig = sanitize_filename(original_filename)
@@ -549,7 +553,9 @@ def enqueue_video_analysis(
         file_size_bytes=len(raw_bytes),
         metadata_json={
             **vmeta,
+            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
             "sample_fps": settings.video_sample_fps,
+            "analyze_audio_requested": bool(analyze_audio),
             "analyzed_frames": 0,
             "suspicious_duration_s": 0.0,
         },
@@ -567,9 +573,9 @@ def enqueue_video_analysis(
     # Spawn background worker thread
     worker = threading.Thread(
         target=_run_video_job,
-        args=(analysis_id, workspace_id, tmp_path, vmeta),
+        args=(analysis_id, workspace_id, tmp_path, vmeta, bool(analyze_audio)),
         daemon=True,
-        name=f"truepixel-video-{analysis_id[:8]}",
+        name=f"realvision-video-{analysis_id[:8]}",
     )
     worker.start()
     return session
@@ -580,6 +586,7 @@ def _run_video_job(
     workspace_id: str,
     tmp_path: Path,
     vmeta: Dict[str, object],
+    analyze_audio: bool = True,
 ) -> None:
     settings = get_settings()
     acquired = _VIDEO_SEMAPHORE.acquire(blocking=True)
@@ -775,6 +782,159 @@ def _run_video_job(
             [max(ai_scores) if ai_scores else 0.0, max(df_scores) if df_scores else 0.0]
         )
 
+        # --- Embedded Audio Analysis (reuses AudioDNA pipeline independently) ---
+        embedded_audio: Dict[str, Any] = {
+            "status": "disabled_by_user",
+            "has_audio": None,
+            "reason": "Embedded audio analysis was turned off for this run (visual-only mode).",
+            "segments": [],
+        }
+        sync_dna: Dict[str, Any] = {
+            "status": "unavailable",
+            "reason": (
+                "No validated lip-sync model (e.g., SyncNet) is installed for CPU deployment. "
+                "Synchronization scores are never fabricated."
+            ),
+        }
+        audio_flagged = False
+        audio_avg_score: Optional[float] = None
+        audio_flagged_dur = 0.0
+        audio_inc_dur = 0.0
+        audio_no_anom_dur = 0.0
+
+        if analyze_audio and settings.audio_enabled:
+            session.progress = 92
+            session.progress_stage = "Inspecting & analyzing embedded audio track (AudioDNA)..."
+            db.commit()
+            tmp_audio_wav = Path(settings.tmp_dir) / f"{analysis_id}_embedded.wav"
+            try:
+                probe = probe_and_extract_audio(tmp_path, tmp_audio_wav)
+                if probe.get("status") != "extracted":
+                    embedded_audio = {**probe, "segments": []}
+                else:
+                    from app.audio.pipeline import (
+                        analyze_speech_activity,
+                        decode_audio_to_16k_mono,
+                        predict_audio_segments,
+                        render_spectrogram_png,
+                        render_waveform_png,
+                    )
+                    wav, ameta = decode_audio_to_16k_mono(tmp_audio_wav)
+                    vad = analyze_speech_activity(wav, sr=ameta["analysis_sample_rate"])
+
+                    wf_bytes = render_waveform_png(wav)
+                    k_wf = f"{workspace_id}/{analysis_id}/audio_waveform.png"
+                    storage_service.save_bytes(k_wf, wf_bytes)
+                    db.add(
+                        ForensicEvidence(
+                            analysis_id=session.id,
+                            evidence_type="audio_waveform",
+                            label="Embedded Audio Waveform (16 kHz mono)",
+                            measurements={"duration_s": ameta["duration_s"], "rms": vad["rms"], "peak": vad["peak"]},
+                            visualization_key=k_wf,
+                            explanation="Time-domain waveform of the default extracted audio stream (supporting context only).",
+                        )
+                    )
+
+                    sp_bytes = render_spectrogram_png(wav, sr=ameta["analysis_sample_rate"])
+                    k_sp = f"{workspace_id}/{analysis_id}/audio_spectrogram.png"
+                    storage_service.save_bytes(k_sp, sp_bytes)
+                    db.add(
+                        ForensicEvidence(
+                            analysis_id=session.id,
+                            evidence_type="audio_spectrogram",
+                            label="Embedded Audio STFT Spectrogram",
+                            measurements={"sample_rate": ameta["analysis_sample_rate"], "spectral_flatness": vad["spectral_flatness"]},
+                            visualization_key=k_sp,
+                            explanation="Log-magnitude STFT spectrogram of the default extracted audio stream (supporting context only).",
+                        )
+                    )
+
+                    if not vad["has_sufficient_speech"]:
+                        db.add(
+                            AnalysisResult(
+                                analysis_id=session.id,
+                                task="audio_deepfake",
+                                model_name="Wav2Vec2-Large XLS-R Audio Deepfake Detector",
+                                model_version=settings.audio_model_version,
+                                status="not_applicable",
+                                prediction="insufficient_speech",
+                                confidence=None,
+                                threshold=settings.audio_threshold,
+                                inference_duration_ms=None,
+                                result_data={"model_id": settings.audio_model_id, "speech_activity": vad},
+                            )
+                        )
+                        embedded_audio = {
+                            **probe,
+                            "status": "insufficient_speech",
+                            "duration_s": ameta["duration_s"],
+                            "speech_activity": vad,
+                            "reason": vad["reason"],
+                            "segments": [
+                                {
+                                    "start_time_s": 0.0,
+                                    "end_time_s": round(ameta["duration_s"], 2),
+                                    "category": "not_analyzed",
+                                    "max_score": None,
+                                    "notes": vad["reason"],
+                                }
+                            ],
+                        }
+                    else:
+                        a_res, a_segs = predict_audio_segments(wav, sr=ameta["analysis_sample_rate"])
+                        db.add(AnalysisResult(analysis_id=session.id, **a_res))
+                        if a_res["status"] == "unavailable":
+                            embedded_audio = {
+                                **probe,
+                                "status": "unavailable",
+                                "duration_s": ameta["duration_s"],
+                                "reason": a_res["result_data"].get("error") or "Audio detector unavailable.",
+                                "segments": [],
+                            }
+                        else:
+                            audio_avg_score = a_res["result_data"].get("mean_fake_probability")
+                            audio_peak_score = a_res["result_data"].get("max_fake_probability")
+                            for sg in a_segs:
+                                ln = max(0.0, float(sg["end_time_s"]) - float(sg["start_time_s"]))
+                                if sg["category"] == "ai_generated":
+                                    audio_flagged_dur += ln
+                                elif sg["category"] == "inconclusive":
+                                    audio_inc_dur += ln
+                                elif sg["category"] == "no_anomaly":
+                                    audio_no_anom_dur += ln
+                            audio_flagged = a_res.get("prediction") == "potential_ai_generated"
+                            embedded_audio = {
+                                **probe,
+                                "status": "completed",
+                                "duration_s": ameta["duration_s"],
+                                "prediction": a_res.get("prediction"),
+                                "avg_audio_score": audio_avg_score,
+                                "peak_audio_score": audio_peak_score,
+                                "threshold": settings.audio_threshold,
+                                "flagged_duration_s": round(audio_flagged_dur, 2),
+                                "inconclusive_duration_s": round(audio_inc_dur, 2),
+                                "no_anomaly_duration_s": round(audio_no_anom_dur, 2),
+                                "speech_activity": vad,
+                                "segments": a_segs,
+                            }
+            except Exception as aexc:
+                logger.warning("Embedded audio analysis failed for %s (preserving visual result): %s", analysis_id, aexc)
+                embedded_audio = {
+                    "has_audio": True,
+                    "status": "error",
+                    "reason": f"Embedded audio analysis failed; visual results preserved. ({aexc})",
+                    "segments": [],
+                }
+            finally:
+                tmp_audio_wav.unlink(missing_ok=True)
+
+        # Keep visual verdict independent of audio; annotate combined headline clearly
+        if audio_flagged and not has_ai and not has_df:
+            headline = "No Visual Anomaly · Potential Synthetic Audio Detected"
+        elif audio_flagged and (has_ai or has_df):
+            headline = f"{headline} + Potential Synthetic Audio"
+
         # Save compact per-frame timeline series for UI inspection
         timeline_series = [
             {
@@ -786,10 +946,13 @@ def _run_video_job(
             for f in frame_records
         ]
 
+        prev_sha = (session.metadata_json or {}).get("sha256")
         session.metadata_json = {
             **vmeta,
+            **({"sha256": prev_sha} if prev_sha else {}),
             "sample_fps": sample_fps,
             "aspect_crops_enabled": settings.video_use_aspect_crops,
+            "analyze_audio_requested": bool(analyze_audio),
             "analyzed_frames": total,
             "flagged_frames": flagged_frames,
             "inconclusive_frames": inconclusive_frames,
@@ -803,6 +966,8 @@ def _run_video_job(
             "avg_ai_score": avg_ai,
             "peak_ai_score": peak_ai,
             "timeline_series": timeline_series,
+            "embedded_audio": embedded_audio,
+            "sync_dna": sync_dna,
         }
         session.summary_verdict = verdict
         session.summary_confidence = round(float(peak_score), 4)
@@ -810,20 +975,26 @@ def _run_video_job(
             "verdict": verdict,
             "headline": headline,
             "what": [
-                f"Analyzed {total} sampled frame(s) across {duration_s:.1f}s ({len(scene_boundaries)} detected scene(s)) at {sample_fps:.1f} fps using aspect-preserving crops.",
-                f"Flagged {flagged_frames}/{total} sampled frame(s) ({suspicious_duration:.1f}s est. flagged, {inconclusive_duration:.1f}s inconclusive, {no_anomaly_duration:.1f}s no anomaly detected).",
+                f"Analyzed {total} sampled frame(s) across {duration_s:.1f}s ({len(scene_boundaries)} detected scene(s)) at {sample_fps:.1f} fps.",
+                f"Visual timeline: {flagged_frames}/{total} sampled frame(s) flagged ({suspicious_duration:.1f}s est. flagged, {inconclusive_duration:.1f}s inconclusive, {no_anomaly_duration:.1f}s no anomaly detected).",
                 f"Faces detected in {faces_found_frames} of {total} sampled frame(s) (frontal + side-profile detection).",
+                (
+                    f"Embedded audio (AudioDNA): {embedded_audio.get('prediction', 'completed').replace('_', ' ')} — mean synthetic speech score {audio_avg_score * 100:.1f}% ({audio_flagged_dur:.1f}s flagged)."
+                    if embedded_audio.get("status") == "completed" and audio_avg_score is not None
+                    else f"Embedded audio (AudioDNA): {str(embedded_audio.get('status', 'skipped')).replace('_', ' ')} — {embedded_audio.get('reason', '')}"
+                ),
             ],
             "why": [
                 f"Synthetic detector ({ai_model_info['model_name'] if ai_model_info else 'AI detector'}) — peak frame score: {max(ai_scores) * 100:.1f}%, average: {np.mean(ai_scores) * 100:.1f}%." if ai_scores else "AI-generated detector did not produce frame scores.",
                 f"Facial deepfake detector (EfficientNet-B4) — peak frame score: {max(df_scores) * 100:.1f}%." if df_scores else "No usable human faces were detected in sampled frames.",
+                "AudioDNA and VideoDNA scores are evaluated independently — a synthetic audio flag never inflates visual scores.",
             ],
-            "where": "Use the colour-coded timeline below and click any suspicious timestamp to seek the video player directly to that moment.",
+            "where": "Use the aligned Visual and Audio timelines below to seek the video player directly to any flagged timestamp.",
             "limitations": [
-                "Analysis uses frame-level image classifiers (not a dedicated temporal video deepfake model) with aspect-preserving multi-crop sampling.",
-                "Timestamp localization is approximate and depends on the sampling rate. Unsampled intermediate frames were NOT analyzed.",
-                "Detector scores are statistical synthetic scores — they do NOT represent the percentage of the video that is fake.",
-                "Audio tracks are not analyzed in this release.",
+                "Visual analysis uses frame-level image classifiers (not a dedicated temporal video deepfake model).",
+                "Timestamp localization is approximate and depends on sampling rate / 4s audio windows. Unsampled intermediate frames were NOT analyzed.",
+                "Detector scores are statistical indicators — they do NOT represent the percentage of the video conclusively generated by AI.",
+                "SyncDNA (lip-sync verification) is currently unavailable on CPU; no synchronization score is produced.",
             ],
             "confidence_note": "Peak and interval scores represent raw synthetic detector outputs across sampled frames and do not guarantee authenticity.",
             "summary_score": round(float(peak_score), 4),
@@ -1005,7 +1176,7 @@ def run_audio_analysis(
         media_storage_key=storage_key,
         media_mime_type=content_type or f"audio/{ameta['format'].lower()}",
         file_size_bytes=len(raw_bytes),
-        metadata_json={**ameta, "speech_activity": vad},
+        metadata_json={**ameta, "sha256": hashlib.sha256(raw_bytes).hexdigest(), "speech_activity": vad},
         parent_analysis_id=parent_analysis_id,
         root_analysis_id=root_analysis_id or analysis_id,
         revision_number=max(1, revision_number),

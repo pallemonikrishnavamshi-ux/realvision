@@ -149,7 +149,7 @@ function AppShell() {
 
 export default function App() {
   return (
-    <ErrorBoundary fallbackTitle="TRUEPIXEL encountered an unexpected error">
+    <ErrorBoundary fallbackTitle="REALVISION encountered an unexpected error">
       <BrowserRouter>
         <AppShell />
       </BrowserRouter>

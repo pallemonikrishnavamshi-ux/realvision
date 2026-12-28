@@ -1,4 +1,4 @@
-"""TRUEPIXEL FastAPI Application Entrypoint."""
+"""REALVISION FastAPI Application Entrypoint (MediaDNA Intelligence Engine)."""
 
 import logging
 import time
@@ -17,27 +17,27 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
 )
-logger = logging.getLogger("truepixel")
+logger = logging.getLogger("realvision")
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     init_db()
-    logger.info("TRUEPIXEL database initialized (%s)", settings.environment)
+    logger.info("REALVISION database initialized (%s)", settings.environment)
     if settings.inference_preload_on_startup:
         logger.info("Preloading ML models on startup...")
         model_registry.load_ai_gen_model()
         model_registry.load_deepfake_model()
     yield
-    logger.info("TRUEPIXEL shutting down.")
+    logger.info("REALVISION shutting down.")
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="TRUEPIXEL API",
-        description="Explainable AI for Image & Video Authenticity Analysis — Team Null Pointer",
+        title="REALVISION API",
+        description="REALVISION 2.0 — Explainable Multimodal AI for Digital Media Authenticity (MediaDNA Engine) · Developer: Krishna Vamshi (Individual Project)",
         version=settings.app_version,
         lifespan=lifespan,
     )
@@ -48,7 +48,7 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
-        expose_headers=[settings.workspace_header_name, "X-TruePixel-Report-ID"],
+        expose_headers=[settings.workspace_header_name, "X-RealVision-Report-ID", "X-TruePixel-Report-ID"],
     )
 
     @app.middleware("http")

@@ -28,7 +28,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     // Surface full diagnostics in developer console without blanking the UI.
-    console.error('[TRUEPIXEL ErrorBoundary]', error, info.componentStack);
+    console.error('[REALVISION ErrorBoundary]', error, info.componentStack);
   }
 
   componentDidUpdate(prevProps: ErrorBoundaryProps): void {

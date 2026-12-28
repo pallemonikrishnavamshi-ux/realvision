@@ -126,11 +126,18 @@ export const api = {
     return handleResponse(res);
   },
 
-  async analyzeVideo(file: File, signal?: AbortSignal, customTitle?: string): Promise<JobStatus> {
+  async analyzeVideo(
+    file: File,
+    signal?: AbortSignal,
+    customTitle?: string,
+    analyzeAudio = true
+  ): Promise<JobStatus> {
     const form = new FormData();
     form.append('file', file);
-    const qs = customTitle?.trim() ? `?title=${encodeURIComponent(customTitle.trim())}` : '';
-    const res = await fetch(`${BASE}/api/analysis/video${qs}`, {
+    const params = new URLSearchParams();
+    if (customTitle?.trim()) params.set('title', customTitle.trim());
+    params.set('analyze_audio', String(analyzeAudio));
+    const res = await fetch(`${BASE}/api/analysis/video?${params.toString()}`, {
       method: 'POST',
       credentials: 'include',
       body: form,
@@ -173,7 +180,7 @@ export const api = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename || `TRUEPIXEL_Report_${id.slice(0, 8)}.pdf`;
+    a.download = filename || `REALVISION_Report_${id.slice(0, 8)}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();

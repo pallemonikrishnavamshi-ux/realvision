@@ -286,6 +286,8 @@ def run_image_analysis(
             "sha256": hashlib.sha256(raw_bytes).hexdigest(),
             "analysis_mode": mode,
             "pixel_dna_version": settings_img.pixel_dna_version,
+            "decision_engine_version": settings_img.decision_engine_version,
+            "preprocessing_version": settings_img.preprocessing_version,
         },
         parent_analysis_id=parent_analysis_id,
         root_analysis_id=root_analysis_id or analysis_id,
@@ -1019,6 +1021,8 @@ def _run_video_job(
             "sample_fps": sample_fps,
             "analysis_mode": analysis_mode,
             "video_dna_version": settings.video_dna_version,
+            "decision_engine_version": settings.decision_engine_version,
+            "preprocessing_version": settings.preprocessing_version,
             "aspect_crops_enabled": settings.video_use_aspect_crops,
             "analyze_audio_requested": bool(analyze_audio),
             "analyzed_frames": total,
@@ -1399,6 +1403,10 @@ def run_audio_analysis(
 
         session.metadata_json = {
             **ameta,
+            "analysis_mode": mode,
+            "audio_dna_version": settings.audio_dna_version,
+            "decision_engine_version": settings.decision_engine_version,
+            "preprocessing_version": settings.preprocessing_version,
             "speech_activity": vad,
             "segments_analyzed": audio_res["result_data"].get("segments_analyzed", 0),
             "suspicious_duration_s": round(susp_dur, 2),

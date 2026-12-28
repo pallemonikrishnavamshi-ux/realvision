@@ -19,10 +19,12 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "REALVISION"
-    app_version: str = "3.0.0"
-    pixel_dna_version: str = "v3.0-smogy-cfverify"
-    video_dna_version: str = "v3.0-adaptive-yunet"
-    audio_dna_version: str = "v3.0-xlsr-domain"
+    app_version: str = "3.1.0"
+    decision_engine_version: str = "v3.1-calibrated-fusion"
+    preprocessing_version: str = "v3.1-yunet-aspect"
+    pixel_dna_version: str = "v3.1-smogy-cfverify"
+    video_dna_version: str = "v3.1-adaptive-yunet"
+    audio_dna_version: str = "v3.1-xlsr-domain"
     environment: str = "development"
 
     # Database

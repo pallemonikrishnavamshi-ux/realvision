@@ -57,7 +57,7 @@ export function AboutPage() {
           <RealVisionLogo size={34} />
           <div>
             <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              REALVISION 2.0
+              REALVISION 3.1
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               Explainable Multimodal AI for Digital Media Authenticity · MediaDNA Engine · Developed by Krishna Vamshi (Individual Project)

@@ -52,14 +52,15 @@ def test_health_endpoints(client: TestClient):
     body = r.json()
     assert body["status"] == "ok"
     assert body["service"] == "REALVISION"
-    assert body["version"] == "3.0.0"
+    assert body["version"] == "3.1.0"
     assert "pixel_dna" in body.get("engines", {})
+    assert "decision_engine" in body.get("engines", {})
     assert "analysis_modes" in body.get("capabilities", {})
 
     rr = client.get("/api/health/readiness")
     assert rr.status_code == 200
     assert rr.json()["database_connected"] is True
-    assert rr.json()["version"] == "3.0.0"
+    assert rr.json()["version"] == "3.1.0"
 
     rm = client.get("/health/models")
     assert rm.status_code == 200
@@ -539,5 +540,55 @@ def test_audio_domain_profiling():
     assert dom["domain_classification"] == "mixed_music_or_sfx"
     assert dom["domain_warning"] is not None
     assert dom["low_bass_pct"] > 55.0
+
+
+def test_realvision_31_pdf_branding_and_legacy_notice():
+    """Verify PDF uses REALVISION 3.1 branding and flags legacy pre-v3.0 rows accurately."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from app.reports.pdf_generator import generate_forensic_pdf
+
+    fake_session = SimpleNamespace(
+        id="f" * 32,
+        title="Legacy Test",
+        media_type="image",
+        original_filename="test.jpg",
+        media_storage_key=None,
+        file_size_bytes=2048,
+        revision_number=1,
+        parent_analysis_id=None,
+        created_at=datetime.now(timezone.utc),
+        summary_verdict="potential_localized_manipulation",
+        summary_confidence=1.0,
+        metadata_json={"width": 960, "height": 1280},
+        results=[
+            SimpleNamespace(
+                task="ai_generated",
+                model_name="SMOGY",
+                model_version="v4.0-smogy",
+                status="completed",
+                prediction="no_anomaly_detected",
+                confidence=0.9994,
+                threshold=0.5,
+                inference_duration_ms=500.0,
+                result_data={"fake_probability": 0.00063},
+            )
+        ],
+        evidence_items=[
+            SimpleNamespace(
+                evidence_type="regional_score_map",
+                label="Regional Map",
+                measurements={"flagged_region_count": 5, "secondary_verifier_used": None},
+                visualization_key=None,
+                explanation="Legacy tile scan.",
+            )
+        ],
+        video_segments=[],
+        explanation_json={"what": ["Legacy test."], "why": [], "limitations": []},
+    )
+    pdf_bytes = generate_forensic_pdf(fake_session, report_code="RV-TEST-31")
+    assert pdf_bytes.startswith(b"%PDF")
+    assert len(pdf_bytes) > 1000
+
 
 

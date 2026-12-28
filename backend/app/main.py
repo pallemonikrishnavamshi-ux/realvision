@@ -2,7 +2,9 @@
 
 import logging
 import os
+import threading
 import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -54,13 +56,47 @@ def create_app() -> FastAPI:
         expose_headers=[settings.workspace_header_name, "X-RealVision-Report-ID", "X-TruePixel-Report-ID"],
     )
 
+    _rl_lock = threading.Lock()
+    _rl_general: dict[str, deque[float]] = defaultdict(deque)
+    _rl_analysis: dict[str, deque[float]] = defaultdict(deque)
+
     @app.middleware("http")
-    async def log_requests(request: Request, call_next):
+    async def rate_limit_and_log_requests(request: Request, call_next):
         start = time.perf_counter()
+        path = request.url.path
+        if (
+            settings.rate_limit_enabled
+            and settings.environment != "test"
+            and request.method != "OPTIONS"
+            and path.startswith("/api/")
+        ):
+            client_ip = (
+                request.headers.get("CF-Connecting-IP")
+                or request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                or (request.client.host if request.client else "unknown")
+            )
+            now = time.monotonic()
+            is_heavy = (
+                request.method == "POST"
+                and (path.startswith("/api/analysis/") or path.endswith("/reanalyze"))
+            )
+            bucket_map = _rl_analysis if is_heavy else _rl_general
+            limit = settings.analysis_rate_limit_per_minute if is_heavy else settings.rate_limit_per_minute
+            with _rl_lock:
+                q = bucket_map[client_ip]
+                while q and now - q[0] > 60.0:
+                    q.popleft()
+                if len(q) >= limit:
+                    return JSONResponse(
+                        status_code=429,
+                        content={"detail": "Rate limit exceeded. Please wait a moment and try again."},
+                    )
+                q.append(now)
+
         response = await call_next(request)
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         # Avoid logging media content or query secrets
-        logger.info("%s %s -> %s (%.1fms)", request.method, request.url.path, response.status_code, elapsed_ms)
+        logger.info("%s %s -> %s (%.1fms)", request.method, path, response.status_code, elapsed_ms)
         return response
 
     @app.exception_handler(Exception)

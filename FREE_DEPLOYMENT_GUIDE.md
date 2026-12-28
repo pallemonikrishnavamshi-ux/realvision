@@ -1,4 +1,4 @@
-# FREE_DEPLOYMENT_GUIDE.md — Zero-Cost Cloud Deployment for REALVISION 2.0
+# FREE_DEPLOYMENT_GUIDE.md — Zero-Cost Cloud Architecture for REALVISION 2.0
 
 **Developer:** Krishna Vamshi (Individual Project)  
 **GitHub Repo:** `https://github.com/pallemonikrishnavamshi-ux/realvision` (branch: `main`)  
@@ -6,94 +6,51 @@
 
 ---
 
-## Verified Free-Tier Architecture & Limits
+## Current `$0/mo` Architecture (Updated After HF Spaces Check)
 
-| Layer | Platform | Free-Tier Limits | Notes |
+Hugging Face Docker/Gradio Spaces require a paid plan on this account (only Static Spaces are free), so we skip HF hosting entirely while keeping all pretrained Hugging Face model weights and detection thresholds unchanged:
+
+| Layer | Platform | Free-Tier Limits | Status |
 |---|---|---|---|
-| **Source & CI** | **GitHub** | Unlimited public/private repos, Actions minutes | Already connected at `origin/main`. |
-| **Frontend** | **Vercel (Hobby)** | Static React + Vite, custom HTTPS URL, auto-deploy | Always serves `/` → New Analysis (`frontend/vercel.json`). |
-| **Backend + AI** | **Hugging Face Spaces (CPU Basic)** | **2 vCPU · 16 GB RAM · 50 GB ephemeral disk · port `7860`** | Easily fits REALVISION's `1,946.4 MB` peak OS RSS! Sleeps after **48h** inactivity (cold start ~30–60s). |
-| **DB + Private Storage** | **Supabase (Free)** | **500 MB Postgres · 1 GB file storage (50 MB/file) · 5 GB egress/mo** | Pauses after **7 days** inactivity (restorable within 90 days; no automatic backups). |
-| **Fallback Option** | **Cloudflare Tunnel (`cloudflared`)** | Free HTTPS tunnel to your 16 GB Windows laptop | Use if HF account doesn't permit free Docker Spaces. |
+| **Source & CI** | **GitHub** | Free repo + Actions minutes | Connected (`origin/main`) |
+| **Frontend** | **Vercel (Hobby)** | Static React + Vite HTTPS, auto-deploy on push to `main` | Signed in (`krishnavamshi2`), awaiting public backend URL for `VITE_API_BASE_URL` |
+| **Backend + AI** | **Local FastAPI + PyTorch CPU** + **Cloudflare Quick Tunnel** (`cloudflared`) | Uses your 16 GB laptop (fits `1,946.4 MB` peak OS RSS) | Local backend running healthy on `127.0.0.1:8000`; `cloudflared` installed (`2026.12.2`); note `trycloudflare.com` / `argotunnel.com` TLS reset on restricted networks (see note below) |
+| **Database + Private Storage** | **Supabase (Free)** | `500 MB` Postgres · `1 GB` private storage (`50 MB`/file) · `5 GB` egress/mo · pauses after 7d inactivity | Project `realvision` (`eyyzrvgholjanciicxqd`) Healthy, 5 tables + 14 indexes + RLS enabled, private bucket `realvision-media` created |
 
 ---
 
-## Step 1 — Create Supabase Project (Database + Private Storage)
-1. Sign up at https://supabase.com → **New Project** (name: `realvision`, choose nearest region, save the DB password safely).
-2. Open **SQL Editor** → paste and run **`deploy/supabase/schema.sql`**.
-3. Open **Storage** → **New bucket**:
-   - Name: **`realvision-media`**
-   - **Public bucket: OFF** *(keep private!)*.
-4. Copy these 3 values from **Project Settings** (keep secret — never put in Vercel!):
-   - `DATABASE_URL` (use the **Transaction / Session Pooler** IPv4 connection string from **Connect → ORMs → SQLAlchemy**)
-   - `SUPABASE_URL` (`https://<project-ref>.supabase.co`)
-   - `SUPABASE_SERVICE_ROLE_KEY` (Project Settings → API → `service_role`)
+## One-Time Secure `.env` Setup (Never Commit `.env`!)
+
+A gitignored `.env` template was created at the project root with a freshly generated random `SECRET_KEY`.
+Open `.env` locally in Notepad/VS Code and fill in **only** these 3 lines from Supabase Dashboard:
+
+1. Uncomment and paste **`DATABASE_URL`** (Supabase → **Connect → ORMs → SQLAlchemy** — use the IPv4 Session Pooler URL on port `5432`, or Transaction Pooler on `:6543`, which is also supported by `session.py`).
+2. Paste **`SUPABASE_SERVICE_ROLE_KEY`** (Supabase → **Project Settings → API → `service_role`**).
+3. Change **`STORAGE_BACKEND=local`** to **`STORAGE_BACKEND=supabase`**.
+4. Once Vercel deploys, update **`FRONTEND_ORIGIN`** to your exact Vercel URL (e.g. `https://realvision-xxxx.vercel.app`).
 
 ---
 
-## Step 2 — Create Hugging Face Docker Space (Backend + AI Inference)
-1. Sign in at https://huggingface.co → **New Space**:
-   - Name: **`realvision-api`**
-   - SDK: **Docker**
-   - Hardware: **CPU basic (Free — 2 vCPU, 16 GB RAM)**
-   - Visibility: **Public** or **Private** (use Public if Vercel calls it directly without extra auth headers).
-2. Open Space **Settings → Variables and secrets** and add:
-   - **Secret** `SECRET_KEY` = any long random string (e.g. 48+ chars)
-   - **Secret** `DATABASE_URL` = your Supabase PostgreSQL pooler URL
-   - **Secret** `SUPABASE_URL` = `https://<project-ref>.supabase.co`
-   - **Secret** `SUPABASE_SERVICE_ROLE_KEY` = your Supabase `service_role` key
-   - **Variable** `STORAGE_BACKEND` = `supabase`
-   - **Variable** `SUPABASE_STORAGE_BUCKET` = `realvision-media`
-   - **Variable** `FRONTEND_ORIGIN` = `https://<your-project>.vercel.app` *(update right after Step 4)*
-   - **Variable** `AUDIO_ENABLED` = `true`
-   - **Variable** `AI_GEN_BACKEND` = `smogy`
-3. Create an access token with **Write** scope at https://huggingface.co/settings/tokens (do **not** paste it in chat!).
+## Windows Start / Stop / Update Scripts
+
+| Script | Purpose |
+|---|---|
+| `start_realvision.bat` | Starts FastAPI backend on `127.0.0.1:8000` (skips duplicates, probes `/health`) |
+| `start_tunnel.bat` | Starts Cloudflare Quick Tunnel (`cloudflared`) and prints the public `https://*.trycloudflare.com` URL |
+| `start_deployment.bat` | One-click launcher: starts backend + Cloudflare Quick Tunnel |
+| `stop_deployment.bat` | Stops `cloudflared.exe` and port `8000` / `5173` listeners without touching DB or media |
+| `update_deployment.bat` | Pulls `origin/main`, installs deps, runs `pytest`, and restarts backend **without** dropping the tunnel URL |
+
+### Future Update Workflow
+- **Frontend updates:** `git commit` → `git push origin main` → **Vercel automatically rebuilds & deploys**.
+- **Backend updates:** Run `update_deployment.bat` locally *(Vercel does NOT update your local backend)*.
+- **When a Quick Tunnel URL changes** (e.g. after laptop restart): run `start_deployment.bat`, copy the new `https://*.trycloudflare.com` URL, update `VITE_API_BASE_URL` in **Vercel → Settings → Environment Variables**, and click **Redeploy**.
 
 ---
 
-## Step 3 — Enable Automatic GitHub → Hugging Face Sync
-1. Open `https://github.com/pallemonikrishnavamshi-ux/realvision/settings/secrets/actions`.
-2. Add two **Repository secrets**:
-   - `HF_TOKEN` = your Hugging Face Write token
-   - `HF_SPACE_REPO` = `<your-hf-username>/realvision-api`
-3. Go to **Actions → Sync Backend to Hugging Face Space → Run workflow** (after this, every push to `main` touching `backend/` automatically syncs!).
-4. Wait ~4–6 min for the Docker build on HF Spaces, then verify:
-   `https://<your-hf-username>-realvision-api.hf.space/health`
-
----
-
-## Step 4 — Deploy Frontend on Vercel
-1. Sign in at https://vercel.com with GitHub → **Add New Project**.
-2. Import **`pallemonikrishnavamshi-ux/realvision`**.
-3. Configure:
-   - **Framework Preset:** `Vite`
-   - **Root Directory:** `frontend`
-   - **Build Command:** `npm run build`
-   - **Output Directory:** `dist`
-4. Add **Environment Variable**:
-   - `VITE_API_BASE_URL` = `https://<your-hf-username>-realvision-api.hf.space` *(no trailing slash!)*
-5. Click **Deploy**.
-6. Copy your live Vercel URL (e.g. `https://realvision-xxxx.vercel.app`) and paste it into HF Space `FRONTEND_ORIGIN`, then restart the Space.
-
----
-
-## Optional Free Fallback — Cloudflare Tunnel (If HF Docker Space Is Unavailable)
-Run locally on your 16 GB laptop using `start.bat` + Cloudflare Quick Tunnel:
-```powershell
-winget install Cloudflare.cloudflared
-cloudflared tunnel --url http://127.0.0.1:8000
-```
-Set `VITE_API_BASE_URL` in Vercel to the printed `https://*.trycloudflare.com` URL (note: laptop must stay on when using Cloudflare Tunnel).
-
----
-
-## Future Update & Rollback Workflow
-```powershell
-git add .
-git commit -m "Describe update"
-git push origin main
-```
-- **Vercel** automatically rebuilds the frontend on every push to `main`.
-- **GitHub Actions** automatically runs CI (`pytest` + `vite build` + Hooks check) and syncs backend updates to **Hugging Face Spaces**.
-- **Rollback:** `git revert <commit>` + `git push origin main`, or use **Vercel → Deployments → Promote Previous**.
-- **Local SQLite safety:** Your local `backend/data/truepixel.db` is untouched and excluded from Git.
+## Known Limitations
+- **Laptop availability:** With local inference + tunnel, your laptop must remain awake and online for public visitors to run analyses.
+- **Quick Tunnel URL rotation:** Account-less `trycloudflare.com` URLs change each time `cloudflared` restarts.
+- **Network restriction notice:** On networks/ISPs that reset TLS connections to `api.trycloudflare.com` and `region1.v2.argotunnel.com` (`curl exit 35`), switch to an unrestricted network (e.g. mobile hotspot or home broadband) or use an approved alternative free tunnel (e.g. `ngrok` free static domain) before updating `VITE_API_BASE_URL`.
+- **Supabase Free pause:** Project pauses after 7 days of inactivity (restorable within 90 days; no automatic backups).
+- **Model licensing:** `Smogy/SMOGY-Ai-images-detector` carries **CC-BY-NC-4.0** (non-commercial); EfficientNet-B4 is **MIT**; XLS-R 53 audio is **Apache-2.0**.

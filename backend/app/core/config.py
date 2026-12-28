@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     video_use_aspect_crops: bool = False
     video_scene_change_threshold: float = 50.0
     max_concurrent_video_jobs: int = 1
+    # Lightweight per-IP rate limiting (for public Cloudflare Tunnel protection)
+    rate_limit_enabled: bool = True
+    rate_limit_per_minute: int = 120
+    analysis_rate_limit_per_minute: int = 15
 
     # Audio Deepfake Detection (validated: Gustking XLS-R 53 multilingual, Apache-2.0)
     audio_enabled: bool = True

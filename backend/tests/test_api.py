@@ -392,3 +392,55 @@ def test_automatic_video_audio_routing_unit(tmp_path):
     r_yes = probe_and_extract_audio(with_aud, out_wav)
     assert r_yes["has_audio"] is True and r_yes["status"] == "extracted"
     assert out_wav.exists() and out_wav.stat().st_size > 1000
+
+
+def test_cross_origin_media_query_token(client: TestClient):
+    """Ensure ?ws=<signed_token> works on GET /media for cross-origin img/video/audio tags."""
+    from app.database.models import AnalysisSession
+    from app.database.session import SessionLocal
+    from app.services.naming import normalize_title
+    from app.services.storage import storage_service
+
+    r_init = client.post("/api/workspace/init")
+    assert r_init.status_code == 200
+    tok = r_init.headers.get("X-TruePixel-Workspace")
+    assert tok and "." in tok
+    ws_id = tok.split(".", 1)[0]
+
+    aid = "c" * 32
+    key = f"{ws_id}/{aid}/test.png"
+    storage_service.save_bytes(key, b"\x89PNG\r\n\x1a\nfakebytes")
+    db = SessionLocal()
+    row = AnalysisSession(
+        id=aid,
+        workspace_id=ws_id,
+        title="Cross Origin Test",
+        normalized_title=normalize_title("Cross Origin Test"),
+        media_type="image",
+        original_filename="test.png",
+        media_storage_key=key,
+        media_mime_type="image/png",
+        file_size_bytes=17,
+        status="completed",
+        progress=100,
+        summary_verdict="no_detected_anomaly",
+        root_analysis_id=aid,
+        revision_number=1,
+    )
+    try:
+        db.add(row)
+        db.commit()
+
+        # Fresh client with no cookies or headers
+        fresh = TestClient(app)
+        assert fresh.get(f"/api/analyses/{aid}/media?asset=original").status_code == 404
+        assert fresh.get(f"/api/analyses/{aid}/media?asset=original&ws=bad.token").status_code == 404
+        ok = fresh.get(f"/api/analyses/{aid}/media?asset=original&ws={tok}")
+        assert ok.status_code == 200
+        assert ok.content == b"\x89PNG\r\n\x1a\nfakebytes"
+    finally:
+        db.delete(row)
+        db.commit()
+        db.close()
+        storage_service.delete_prefix(f"{ws_id}/{aid}")
+

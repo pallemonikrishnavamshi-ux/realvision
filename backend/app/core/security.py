@@ -143,11 +143,13 @@ def get_or_create_workspace_id(request: Request, response: Response) -> Tuple[st
     token = request.cookies.get(settings.workspace_cookie_name)
     workspace_id = _verify_workspace_token(token)
     if workspace_id:
+        response.headers[settings.workspace_header_name] = token
         return workspace_id, False
 
     hdr = request.headers.get(settings.workspace_header_name)
     workspace_id = _verify_workspace_token(hdr)
     if workspace_id:
+        response.headers[settings.workspace_header_name] = hdr
         return workspace_id, False
 
     # Also allow an explicit client-generated 32-hex workspace id header signed on first response

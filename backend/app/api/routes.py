@@ -79,6 +79,20 @@ def health_check() -> Dict[str, Any]:
         "service": settings.app_name,
         "version": settings.app_version,
         "environment": settings.environment,
+        "storage_backend": settings.storage_backend,
+        "engines": {
+            "pixel_dna": settings.pixel_dna_version,
+            "video_dna": settings.video_dna_version,
+            "audio_dna": settings.audio_dna_version,
+            "sync_dna": "unavailable",
+        },
+        "capabilities": {
+            "analysis_modes": ["standard", "advanced"],
+            "face_detector": "opencv_yunet_2023mar",
+            "regional_secondary_verifier": settings.enable_regional_secondary_verifier,
+            "pixel_forgery_localization": "unsupported_pending_gpu",
+            "lip_sync_detection": "unavailable",
+        },
         "limits": {
             "max_image_size_mb": settings.max_image_size_mb,
             "max_video_size_mb": settings.max_video_size_mb,
@@ -89,6 +103,36 @@ def health_check() -> Dict[str, Any]:
             "max_audio_size_mb": settings.max_audio_size_mb,
             "max_audio_duration_seconds": settings.max_audio_duration_seconds,
         },
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@router.get("/api/health/readiness", tags=["Health"])
+def health_readiness(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Safe readiness check: DB connectivity, storage backend type, and release versions (zero secrets)."""
+    from sqlalchemy import text
+
+    settings = get_settings()
+    db_ok = False
+    try:
+        db.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception:
+        db_ok = False
+
+    return {
+        "status": "ready" if db_ok else "degraded",
+        "service": settings.app_name,
+        "version": settings.app_version,
+        "database_connected": db_ok,
+        "storage_backend": settings.storage_backend,
+        "engines": {
+            "pixel_dna": settings.pixel_dna_version,
+            "video_dna": settings.video_dna_version,
+            "audio_dna": settings.audio_dna_version,
+            "sync_dna": "unavailable",
+        },
+        "models_status": model_registry.get_health_status(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -189,6 +233,7 @@ async def analyze_image(
     response: Response,
     file: UploadFile = File(...),
     title: Optional[str] = Query(default=None, max_length=200),
+    analysis_mode: str = Query(default="standard", pattern="^(standard|advanced)$"),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
@@ -224,6 +269,7 @@ async def analyze_image(
             content_type=file.content_type or "image/png",
             raw_bytes=raw,
             custom_title=title,
+            analysis_mode=analysis_mode,
         )
     except DuplicateTitleError as exc:
         raise HTTPException(
@@ -265,6 +311,7 @@ async def analyze_video(
     file: UploadFile = File(...),
     title: Optional[str] = Query(default=None, max_length=200),
     analyze_audio: bool = Query(default=True),
+    analysis_mode: str = Query(default="standard", pattern="^(standard|advanced)$"),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
@@ -301,6 +348,7 @@ async def analyze_video(
             raw_bytes=raw,
             custom_title=title,
             analyze_audio=analyze_audio,
+            analysis_mode=analysis_mode,
         )
     except DuplicateTitleError as exc:
         raise HTTPException(
@@ -344,6 +392,7 @@ async def analyze_audio(
     response: Response,
     file: UploadFile = File(...),
     title: Optional[str] = Query(default=None, max_length=200),
+    analysis_mode: str = Query(default="standard", pattern="^(standard|advanced)$"),
     db: Session = Depends(get_db),
 ):
     settings = get_settings()
@@ -384,6 +433,7 @@ async def analyze_audio(
             content_type=file.content_type or "audio/wav",
             raw_bytes=raw,
             custom_title=title,
+            analysis_mode=analysis_mode,
         )
     except DuplicateTitleError as exc:
         raise HTTPException(
@@ -539,6 +589,7 @@ def list_analysis_revisions(
 def trigger_reanalysis(
     analysis_id: str,
     request: Request,
+    analysis_mode: str = Query(default="standard", pattern="^(standard|advanced)$"),
     db: Session = Depends(get_db),
 ):
     ws_id = require_workspace_id(request)
@@ -553,7 +604,7 @@ def trigger_reanalysis(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found.")
 
     try:
-        new_session = reanalyze_session(db=db, workspace_id=ws_id, source_session=source)
+        new_session = reanalyze_session(db=db, workspace_id=ws_id, source_session=source, analysis_mode=analysis_mode)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except RuntimeError as exc:

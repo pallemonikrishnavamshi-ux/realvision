@@ -19,7 +19,10 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "REALVISION"
-    app_version: str = "2.0.0"
+    app_version: str = "3.0.0"
+    pixel_dna_version: str = "v3.0-smogy-cfverify"
+    video_dna_version: str = "v3.0-adaptive-yunet"
+    audio_dna_version: str = "v3.0-xlsr-domain"
     environment: str = "development"
 
     # Database
@@ -46,6 +49,8 @@ class Settings(BaseSettings):
     enable_ensemble_secondary: bool = True
     enable_deepfake_model: bool = True
     enable_regional_analysis: bool = True
+    enable_regional_secondary_verifier: bool = True
+    regional_min_crop_px: int = 180
     enable_person_locator: bool = True
     ai_gen_model_id: str = "buildborderless/CommunityForensics-DeepfakeDet-ViT"
     ai_gen_secondary_model_id: str = "dima806/ai_vs_real_image_detection"
@@ -63,8 +68,11 @@ class Settings(BaseSettings):
     max_video_size_mb: int = 25
     max_video_duration_seconds: int = 60
     video_sample_fps: float = 1.0
+    video_adaptive_short_fps: float = 2.0
+    video_advanced_short_fps: float = 3.0
     video_use_aspect_crops: bool = False
     video_scene_change_threshold: float = 50.0
+    video_require_corroborated_face: bool = True
     max_concurrent_video_jobs: int = 1
     # Lightweight per-IP rate limiting (for public Cloudflare Tunnel protection)
     rate_limit_enabled: bool = True

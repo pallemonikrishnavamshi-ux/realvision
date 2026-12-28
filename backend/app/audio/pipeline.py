@@ -255,24 +255,94 @@ def analyze_speech_activity(wav: np.ndarray, sr: int = _TARGET_SR) -> Dict[str, 
     }
 
 
-def predict_audio_segments(wav: np.ndarray, sr: int = _TARGET_SR) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+def analyze_audio_domain(wav: np.ndarray, sr: int = _TARGET_SR) -> Dict[str, Any]:
     """
-    Run segmented XLS-R inference across non-overlapping windows of `audio_segment_seconds`.
-    Returns (overall_result_dict, segment_records_list).
+    Estimate whether an audio signal is speech-dominant or heavily mixed with
+    background music / sub-bass / cinematic SFX where speech-only anti-spoofing
+    detectors (like XLS-R) lose sensitivity.
+    """
+    if len(wav) < 1024:
+        return {
+            "domain_classification": "too_short",
+            "domain_warning": "Audio too short for reliable acoustic domain profiling.",
+            "speech_band_pct": 0.0,
+            "low_bass_pct": 0.0,
+            "high_sfx_pct": 0.0,
+            "centroid_hz": 0.0,
+            "bed_floor_ratio": 0.0,
+        }
+    nperseg = min(1024, max(256, len(wav) // 4))
+    f, _t, sxx = spectrogram(wav, fs=sr, nperseg=nperseg, noverlap=nperseg // 2)
+    mag = np.sqrt(np.maximum(sxx, 1e-12))
+    centroid = float(np.sum(f[:, None] * mag) / max(np.sum(mag), 1e-9))
+    total_e = float(np.sum(sxx)) + 1e-12
+    low_pct = float(np.sum(sxx[f < 250])) / total_e * 100.0
+    speech_pct = float(np.sum(sxx[(f >= 250) & (f <= 3500)])) / total_e * 100.0
+    high_pct = float(np.sum(sxx[f > 3500])) / total_e * 100.0
+    zcr = float(np.mean(np.abs(np.diff(np.sign(wav))) > 0))
+    flen = max(1, int(0.05 * sr))
+    nf = len(wav) // flen
+    if nf >= 4:
+        frms = np.sqrt(np.mean(wav[: nf * flen].reshape(nf, flen) ** 2, axis=1))
+        p10, p90 = float(np.percentile(frms, 10)), float(np.percentile(frms, 90))
+        bed_floor = p10 / max(p90, 1e-6)
+    else:
+        bed_floor = 0.0
+
+    # Mixed music/cinematic soundtrack typically carries >55% sub-250Hz bass/score energy
+    # or <35% energy in the 250–3500Hz speech formant core, or a constant high bed floor.
+    if speech_pct < 35.0 or low_pct > 55.0 or bed_floor > 0.25:
+        dom = "mixed_music_or_sfx"
+        warn = (
+            f"Heavy non-speech energy detected ({low_pct:.1f}% sub-250 Hz bass/music, "
+            f"{speech_pct:.1f}% in 250–3500 Hz speech core). Speech-only XLS-R detector has "
+            "reduced sensitivity on cinematic soundtracks, music beds, and SFX mixes."
+        )
+    else:
+        dom = "speech_dominant"
+        warn = None
+
+    return {
+        "domain_classification": dom,
+        "domain_warning": warn,
+        "speech_band_pct": round(speech_pct, 1),
+        "low_bass_pct": round(low_pct, 1),
+        "high_sfx_pct": round(high_pct, 1),
+        "centroid_hz": round(centroid, 1),
+        "zcr": round(zcr, 4),
+        "bed_floor_ratio": round(bed_floor, 3),
+    }
+
+
+def predict_audio_segments(
+    wav: np.ndarray,
+    sr: int = _TARGET_SR,
+    analysis_mode: str = "standard",
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """
+    Run segmented XLS-R inference.
+      - standard: non-overlapping 4.0s windows (fast CPU baseline).
+      - advanced: overlapping 2.5s windows (1.25s hop, 50% overlap) to catch shorter
+                  embedded synthetic speech bursts without diluting over 4s.
     """
     settings = get_settings()
+    domain = analyze_audio_domain(wav, sr=sr)
     if not load_audio_model():
         return (
             {
                 "task": "audio_deepfake",
                 "model_name": "Wav2Vec2-Large XLS-R Audio Deepfake Detector",
-                "model_version": settings.audio_model_version,
+                "model_version": settings.audio_dna_version,
                 "status": "unavailable",
                 "prediction": None,
                 "confidence": None,
                 "threshold": settings.audio_threshold,
                 "inference_duration_ms": None,
-                "result_data": {"model_id": settings.audio_model_id, "error": _AUDIO_LOAD_ERR},
+                "result_data": {
+                    "model_id": settings.audio_model_id,
+                    "audio_domain": domain,
+                    "error": _AUDIO_LOAD_ERR,
+                },
             },
             [],
         )
@@ -281,7 +351,15 @@ def predict_audio_segments(wav: np.ndarray, sr: int = _TARGET_SR) -> Tuple[Dict[
 
     id2label = {int(k): str(v).lower() for k, v in _AUDIO_MODEL.config.id2label.items()}
     fake_idx = next((i for i, lbl in id2label.items() if "fake" in lbl or "spoof" in lbl), 1)
-    seg_len = int(max(1.0, settings.audio_segment_seconds) * sr)
+    if analysis_mode == "advanced":
+        seg_s = 2.5
+        hop_s = 1.25
+    else:
+        seg_s = max(1.0, float(settings.audio_segment_seconds))
+        hop_s = seg_s
+
+    seg_len = int(seg_s * sr)
+    hop_len = int(hop_s * sr)
     total_len = len(wav)
     duration_s = total_len / max(sr, 1)
     thr = settings.audio_threshold
@@ -315,7 +393,9 @@ def predict_audio_segments(wav: np.ndarray, sr: int = _TARGET_SR) -> Tuple[Dict[
                 "representative_timestamp_s": round((start_s + end_s) / 2.0, 2),
                 "notes": "Silent / low-energy segment skipped.",
             })
-            cursor = end
+            cursor += hop_len
+            if end >= total_len:
+                break
             continue
 
         t0 = time.perf_counter()
@@ -345,33 +425,42 @@ def predict_audio_segments(wav: np.ndarray, sr: int = _TARGET_SR) -> Tuple[Dict[
             "avg_deepfake_score": None,
             "max_score": round(p_fake, 4),
             "representative_timestamp_s": round((start_s + end_s) / 2.0, 2),
-            "notes": f"XLS-R segment synthetic score: {p_fake * 100:.1f}%",
+            "notes": f"XLS-R ({analysis_mode}, {seg_s:.1f}s window) synthetic score: {p_fake * 100:.1f}%",
         })
-        cursor = end
+        if end >= total_len:
+            break
+        cursor += hop_len
 
     if not scores:
         return (
             {
                 "task": "audio_deepfake",
                 "model_name": "Wav2Vec2-Large XLS-R Audio Deepfake Detector",
-                "model_version": settings.audio_model_version,
+                "model_version": settings.audio_dna_version,
                 "status": "not_applicable",
                 "prediction": "insufficient_speech",
                 "confidence": None,
                 "threshold": thr,
                 "inference_duration_ms": None,
-                "result_data": {"model_id": settings.audio_model_id, "reason": "No segments had sufficient speech energy."},
+                "result_data": {
+                    "model_id": settings.audio_model_id,
+                    "audio_domain": domain,
+                    "reason": "No segments had sufficient speech energy.",
+                },
             },
             segments,
         )
 
     mean_score = float(np.mean(scores))
     peak_score = float(np.max(scores))
-    # Aggregate using mean across speech segments to limit single-segment false alarms
+    # Honest domain-aware prediction: never report low score on a heavily mixed music/SFX
+    # soundtrack as confident "no_anomaly_detected" — flag out-of-domain uncertainty instead!
     if abs(mean_score - thr) <= margin:
         pred = "inconclusive"
     elif mean_score >= thr:
         pred = "potential_ai_generated"
+    elif domain["domain_classification"] == "mixed_music_or_sfx":
+        pred = "inconclusive"
     else:
         pred = "no_anomaly_detected"
 
@@ -379,7 +468,7 @@ def predict_audio_segments(wav: np.ndarray, sr: int = _TARGET_SR) -> Tuple[Dict[
         {
             "task": "audio_deepfake",
             "model_name": "Wav2Vec2-Large XLS-R Audio Deepfake Detector",
-            "model_version": settings.audio_model_version,
+            "model_version": settings.audio_dna_version,
             "status": "completed",
             "prediction": pred,
             "confidence": round(mean_score, 4),
@@ -387,6 +476,11 @@ def predict_audio_segments(wav: np.ndarray, sr: int = _TARGET_SR) -> Tuple[Dict[
             "inference_duration_ms": round(float(np.sum(latencies)), 1),
             "result_data": {
                 "model_id": settings.audio_model_id,
+                "analysis_mode": analysis_mode,
+                "window_seconds": seg_s,
+                "hop_seconds": hop_s,
+                "audio_domain": domain,
+                "domain_warning": domain["domain_warning"],
                 "fake_probability": round(mean_score, 4),
                 "mean_fake_probability": round(mean_score, 4),
                 "max_fake_probability": round(peak_score, 4),

@@ -672,11 +672,17 @@ class ModelRegistry:
     def run_regional_and_person_analysis(
         self,
         image: Image.Image,
+        analysis_mode: str = "standard",
     ) -> Tuple[Optional[bytes], Dict[str, Any]]:
         """
         Runs multi-scale overlapping tile scoring + optional SSDLite person/upper-body
-        crop scoring using the active AI-generated detector (SMOGY or rollback ensemble).
-        Clearly separates regional detector scores from Grad-CAM attribution.
+        crop scoring using the active AI-generated detector (SMOGY or rollback ensemble),
+        PLUS secondary cross-model verification with CommunityForensics ViT-Small
+        (high precision / 0.0% FPR in independent benchmark) to suppress uncalibrated
+        SMOGY crop false positives on night/low-light/group photos.
+
+        Clearly separates regional detector scores from Grad-CAM attribution and
+        pixel-level splicing masks.
         """
         is_smogy = self.settings.ai_gen_backend.lower() == "smogy"
         if not self.settings.enable_regional_analysis:
@@ -687,20 +693,55 @@ class ModelRegistry:
             return None, {"enabled": False, "regions": [], "persons": []}
 
         t0 = time.perf_counter()
-        use_secondary = (not is_smogy) and self.load_secondary_ai_model()
+        use_secondary_dima = (not is_smogy) and self.load_secondary_ai_model()
         use_cal = (not is_smogy) and (self._calibration is not None)
+        verify_with_cf = is_smogy and self.settings.enable_regional_secondary_verifier
+        verify_all_crops = (analysis_mode == "advanced")
+        min_crop_px = max(64, int(self.settings.regional_min_crop_px))
+        thr = self.settings.regional_score_threshold
+        cf_loaded_ok = False
+
         regions: List[Dict[str, Any]] = []
         persons_report: List[Dict[str, Any]] = []
+        skipped_low_quality = 0
 
-        def _score_crop(crop_img: Image.Image) -> Tuple[float, float, Optional[float]]:
+        def _crop_quality(crop_img: Image.Image) -> str:
+            cw, ch = crop_img.size
+            if min(cw, ch) < min_crop_px:
+                return "too_small"
+            gray = np.asarray(crop_img.convert("L"), dtype=np.float32)
+            lum = float(gray.mean())
+            std = float(gray.std())
+            if lum < 16.0 or std < 10.0:
+                return "low_contrast_or_dark"
+            return "valid"
+
+        def _ensure_cf_loaded() -> bool:
+            nonlocal cf_loaded_ok
+            if cf_loaded_ok:
+                return True
+            if self._ai_model is not None:
+                cf_loaded_ok = True
+                return True
+            cf_loaded_ok = self.load_ai_gen_model()
+            return cf_loaded_ok
+
+        def _score_crop(crop_img: Image.Image, run_cf_verify: bool = False) -> Tuple[float, float, Optional[float], Optional[float]]:
             if is_smogy:
                 _, p_sm, _ = self._score_smogy_single(crop_img)
-                return p_sm, p_sm, None
+                p_cf_v: Optional[float] = None
+                if verify_with_cf and (run_cf_verify or verify_all_crops or p_sm >= 0.45):
+                    if _ensure_cf_loaded():
+                        try:
+                            _, p_cf_v, _ = self._score_cf_single(crop_img)
+                        except Exception as exc:
+                            logger.warning("Secondary CF regional verifier failed: %s", exc)
+                return p_sm, p_sm, None, p_cf_v
             l_cf, p_cf, _ = self._score_cf_single(crop_img)
             c_cf = self._platt_prob("cf", l_cf, p_cf)
             p_dm = None
             c_dm = None
-            if use_secondary:
+            if use_secondary_dima:
                 try:
                     l_dm, p_dm = self._score_dima_single(crop_img)
                     c_dm = self._platt_prob("dima806", l_dm, p_dm)
@@ -710,23 +751,39 @@ class ModelRegistry:
                 ens = (0.5 * c_cf + 0.5 * c_dm) if use_cal else (0.5 * p_cf + 0.5 * p_dm)
             else:
                 ens = c_cf if use_cal else p_cf
-            return ens, p_cf, p_dm
+            return ens, p_cf, p_dm, p_cf
+
+        def _build_region_entry(label: str, kind: str, box: List[int], crop_img: Image.Image) -> Dict[str, Any]:
+            nonlocal skipped_low_quality
+            qual = _crop_quality(crop_img)
+            ens, p_cf_out, p_dm_out, p_cf_ver = _score_crop(crop_img)
+            if qual != "valid":
+                skipped_low_quality += 1
+            verdict_corroborated = False
+            disagreement_gap: Optional[float] = None
+            if p_cf_ver is not None:
+                disagreement_gap = round(abs(ens - p_cf_ver), 4)
+                verdict_corroborated = (ens >= thr and p_cf_ver >= 0.35) or (p_cf_ver >= 0.65)
+            return {
+                "label": label,
+                "kind": kind,
+                "bbox": list(box),
+                "crop_size": list(crop_img.size),
+                "quality_status": qual,
+                "score": round(ens, 4),
+                "cf_score": round(p_cf_out, 4),
+                "secondary_cf_score": round(p_cf_ver, 4) if p_cf_ver is not None else None,
+                "dima806_score": round(p_dm_out, 4) if p_dm_out is not None else None,
+                "corroborated": verdict_corroborated,
+                "disagreement_gap": disagreement_gap,
+            }
 
         with self._lock:
             # 1. Overlapping tile grid covering the full image
-            tiles = build_overlapping_tiles(image, max_tiles=self.settings.regional_max_tiles)
+            max_t = max(self.settings.regional_max_tiles, 9) if analysis_mode == "advanced" else self.settings.regional_max_tiles
+            tiles = build_overlapping_tiles(image, max_tiles=max_t)
             for label, box, crop in tiles:
-                ens, p_cf, p_dm = _score_crop(crop)
-                regions.append(
-                    {
-                        "label": label,
-                        "kind": "tile",
-                        "bbox": list(box),
-                        "score": round(ens, 4),
-                        "cf_score": round(p_cf, 4),
-                        "dima806_score": round(p_dm, 4) if p_dm is not None else None,
-                    }
-                )
+                regions.append(_build_region_entry(label, "tile", list(box), crop))
 
             # 2. Person-region locator (SSDLite MobileNetV3 — locates only, does NOT detect AI)
             if self.settings.enable_person_locator:
@@ -734,8 +791,10 @@ class ModelRegistry:
                 for idx, p in enumerate(persons):
                     fx1, fy1, fx2, fy2 = p["person_bbox"]
                     ux1, uy1, ux2, uy2 = p["upper_body_bbox"]
-                    ens_full, cf_full, dm_full = _score_crop(image.crop((fx1, fy1, fx2, fy2)))
-                    ens_ub, cf_ub, dm_ub = _score_crop(image.crop((ux1, uy1, ux2, uy2)))
+                    full_crop = image.crop((fx1, fy1, fx2, fy2))
+                    ub_crop = image.crop((ux1, uy1, ux2, uy2))
+                    ens_full, cf_full, dm_full, cf_ver_full = _score_crop(full_crop)
+                    ub_entry = _build_region_entry(f"person{idx + 1}_upper", "person_upper", list(p["upper_body_bbox"]), ub_crop)
                     p_entry = {
                         "person_index": idx + 1,
                         "locator_confidence": p["confidence"],
@@ -743,27 +802,27 @@ class ModelRegistry:
                         "upper_body_bbox": p["upper_body_bbox"],
                         "person_score": round(ens_full, 4),
                         "person_cf_score": round(cf_full, 4),
+                        "person_secondary_cf_score": round(cf_ver_full, 4) if cf_ver_full is not None else None,
                         "person_dima806_score": round(dm_full, 4) if dm_full is not None else None,
-                        "upper_body_score": round(ens_ub, 4),
-                        "upper_body_cf_score": round(cf_ub, 4),
-                        "upper_body_dima806_score": round(dm_ub, 4) if dm_ub is not None else None,
+                        "upper_body_score": ub_entry["score"],
+                        "upper_body_cf_score": ub_entry["cf_score"],
+                        "upper_body_secondary_cf_score": ub_entry["secondary_cf_score"],
+                        "upper_body_dima806_score": ub_entry["dima806_score"],
+                        "corroborated": ub_entry["corroborated"],
+                        "quality_status": ub_entry["quality_status"],
                     }
                     persons_report.append(p_entry)
-                    regions.append(
-                        {
-                            "label": f"person{idx + 1}_upper",
-                            "kind": "person_upper",
-                            "bbox": list(p["upper_body_bbox"]),
-                            "score": round(ens_ub, 4),
-                            "cf_score": round(cf_ub, 4),
-                            "dima806_score": round(dm_ub, 4) if dm_ub is not None else None,
-                        }
-                    )
+                    regions.append(ub_entry)
 
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        thr = self.settings.regional_score_threshold
         flagged_regions = [r for r in regions if r["score"] >= thr]
+        corroborated_regions = [r for r in regions if r.get("corroborated")]
+        uncorroborated_regions = [r for r in flagged_regions if not r.get("corroborated")]
         peak_region = max(regions, key=lambda r: r["score"]) if regions else None
+        max_cf_score = max(
+            (r["secondary_cf_score"] for r in regions if r.get("secondary_cf_score") is not None),
+            default=None,
+        )
 
         tile_scores = [r["score"] for r in regions if r["kind"] == "tile"]
         mean_tile = float(np.mean(tile_scores)) if tile_scores else 0.0
@@ -772,20 +831,26 @@ class ModelRegistry:
         # Render genuine regional synthetic score map overlay
         map_bytes = render_regional_score_map(image, regions, threshold=thr) if regions else None
 
-        # Detect elevated regional contrast (high-scoring patch vs calm background)
         score_spread = (peak_region["score"] - float(np.min(tile_scores))) if (peak_region and tile_scores) else 0.0
         measurements = {
             "enabled": True,
-            "method": "overlapping_tiles_plus_ssdlite_person_crops",
+            "analysis_mode": analysis_mode,
+            "method": "overlapping_tiles_ssdlite_plus_cf_secondary_verification",
+            "secondary_verifier_used": cf_loaded_ok,
+            "secondary_verifier_model": self.settings.ai_gen_model_id if cf_loaded_ok else None,
             "tiles_analyzed": len(tile_scores),
             "persons_located": len(persons_report),
+            "skipped_low_quality_crops": skipped_low_quality,
             "flagged_region_count": len(flagged_regions),
+            "corroborated_region_count": len(corroborated_regions),
+            "uncorroborated_region_count": len(uncorroborated_regions),
             "threshold": thr,
             "mean_tile_score": round(mean_tile, 4),
             "std_tile_score": round(std_tile, 4),
             "max_region_score": round(peak_region["score"], 4) if peak_region else None,
             "max_region_label": peak_region["label"] if peak_region else None,
             "max_region_bbox": peak_region["bbox"] if peak_region else None,
+            "max_secondary_cf_score": round(max_cf_score, 4) if max_cf_score is not None else None,
             "score_spread": round(score_spread, 4),
             "duration_ms": elapsed_ms,
             "regions": regions,
@@ -798,8 +863,46 @@ class ModelRegistry:
         image: Image.Image,
         with_heatmap: bool = True,
     ) -> Tuple[Dict[str, Any], Optional[bytes], Optional[bytes]]:
-        faces = self._face_detector.detect_faces(image)
-        if not faces:
+        usable_faces, rejected_faces = self._face_detector.detect_faces_with_quality(image)
+        rejected_summary = [
+            {
+                "bbox": list(rf["raw_bbox"]),
+                "det_confidence": rf["det_confidence"],
+                "quality_status": rf["quality"]["quality_status"],
+                "reasons": rf["quality"]["reasons"],
+            }
+            for rf in rejected_faces[:5]
+        ]
+
+        if not usable_faces:
+            if rejected_faces:
+                return (
+                    {
+                        "task": "facial_deepfake",
+                        "model_name": self._df_meta["display_name"],
+                        "model_version": self._df_meta["version"],
+                        "status": "not_applicable",
+                        "prediction": "insufficient_quality",
+                        "confidence": None,
+                        "threshold": self.settings.deepfake_threshold,
+                        "inference_duration_ms": 0.0,
+                        "result_data": {
+                            "model_id": self._df_meta["id"],
+                            "faces_detected": 0,
+                            "faces_detected_total": len(rejected_faces),
+                            "usable_faces": 0,
+                            "rejected_faces": len(rejected_faces),
+                            "rejected_face_details": rejected_summary,
+                            "face_detector": self._face_detector.backend,
+                            "reason": (
+                                f"Detected {len(rejected_faces)} candidate face(s), but all failed quality checks "
+                                "(too small, motion-blurred, or extreme side-profile) — skipped to prevent false positives."
+                            ),
+                        },
+                    },
+                    None,
+                    None,
+                )
             return (
                 {
                     "task": "facial_deepfake",
@@ -813,8 +916,11 @@ class ModelRegistry:
                     "result_data": {
                         "model_id": self._df_meta["id"],
                         "faces_detected": 0,
+                        "faces_detected_total": 0,
+                        "usable_faces": 0,
+                        "rejected_faces": 0,
                         "face_detector": self._face_detector.backend,
-                        "reason": "No usable human face (frontal or side-profile) detected; face-specific deepfake detector skipped.",
+                        "reason": "No usable human face detected by YuNet neural detector; face-specific deepfake detector skipped.",
                     },
                 },
                 None,
@@ -834,7 +940,9 @@ class ModelRegistry:
                     "inference_duration_ms": None,
                     "result_data": {
                         "error": self._df_meta["error"],
-                        "faces_detected": len(faces),
+                        "faces_detected": len(usable_faces),
+                        "usable_faces": len(usable_faces),
+                        "rejected_faces": len(rejected_faces),
                         "model_id": self._df_meta["id"],
                     },
                 },
@@ -842,7 +950,11 @@ class ModelRegistry:
                 None,
             )
 
-        primary_bbox, primary_crop, det_score = faces[0]
+        primary = usable_faces[0]
+        primary_bbox = primary["bbox"]
+        primary_crop = primary["crop"]
+        det_score = primary["det_confidence"]
+        primary_quality = primary["quality"]
         t0 = time.perf_counter()
         tensor = _preprocess_efficientnet_face(primary_crop).to(self.device)
         with self._lock:
@@ -893,8 +1005,13 @@ class ModelRegistry:
                 "model_id": self._df_meta["id"],
                 "architecture": self._df_meta["architecture"],
                 "parameter_count": self._df_meta["parameter_count"],
-                "faces_detected": len(faces),
+                "faces_detected": len(usable_faces),
+                "faces_detected_total": len(usable_faces) + len(rejected_faces),
+                "usable_faces": len(usable_faces),
+                "rejected_faces": len(rejected_faces),
+                "rejected_face_details": rejected_summary,
                 "primary_face_bbox": list(primary_bbox),
+                "primary_face_quality": primary_quality,
                 "face_detector": self._face_detector.backend,
                 "face_detection_confidence": det_score,
                 "fake_probability": round(fake_prob, 5),

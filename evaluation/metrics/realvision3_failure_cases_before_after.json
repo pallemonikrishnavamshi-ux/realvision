@@ -1,0 +1,96 @@
+{
+  "case_a_mano_frds_test": {
+    "previous_verdict": "potential_localized_manipulation",
+    "previous_confidence": 1.0,
+    "new_verdict": "potential_facial_manipulation",
+    "new_headline": "Potential Facial Manipulation Detected",
+    "global_smogy": 0.00063,
+    "face_detector": "opencv_yunet_2023mar",
+    "usable_faces": 6,
+    "rejected_faces": 4,
+    "facial_fake_prob": 0.91906,
+    "regional_flagged_primary": 5,
+    "regional_corroborated_cf": 0,
+    "max_secondary_cf": 0.1601
+  },
+  "case_b_1000021595": {
+    "previous_verdict": "potential_facial_manipulation",
+    "previous_peak_facial_score": 0.9749,
+    "previous_flagged_duration_pct": 41.4,
+    "new_sampling_fps": 2.0,
+    "frames_analyzed": 5,
+    "corroborated_facial_flags": 0,
+    "total_rejected_face_candidates": 11,
+    "new_facial_verdict": "no_anomaly_detected",
+    "frames": [
+      {
+        "t": 0.0,
+        "status": "not_applicable",
+        "prediction": "insufficient_quality",
+        "usable_faces": 0,
+        "rejected_faces": 3,
+        "fake_prob": null
+      },
+      {
+        "t": 0.5,
+        "status": "not_applicable",
+        "prediction": "insufficient_quality",
+        "usable_faces": 0,
+        "rejected_faces": 1,
+        "fake_prob": null
+      },
+      {
+        "t": 1.0,
+        "status": "not_applicable",
+        "prediction": "insufficient_quality",
+        "usable_faces": 0,
+        "rejected_faces": 3,
+        "fake_prob": null
+      },
+      {
+        "t": 1.5,
+        "status": "not_applicable",
+        "prediction": "not_applicable",
+        "usable_faces": 0,
+        "rejected_faces": 0,
+        "fake_prob": null
+      },
+      {
+        "t": 2.0,
+        "status": "not_applicable",
+        "prediction": "insufficient_quality",
+        "usable_faces": 0,
+        "rejected_faces": 4,
+        "fake_prob": null
+      }
+    ]
+  },
+  "case_c_openart_audio": {
+    "previous_prediction": "no_anomaly_detected",
+    "previous_mean_score": 0.1054,
+    "previous_peak_score": 0.266,
+    "audio_domain": {
+      "domain_classification": "mixed_music_or_sfx",
+      "domain_warning": "Heavy non-speech energy detected (74.0% sub-250 Hz bass/music, 25.1% in 250\u20133500 Hz speech core). Speech-only XLS-R detector has reduced sensitivity on cinematic soundtracks, music beds, and SFX mixes.",
+      "speech_band_pct": 25.1,
+      "low_bass_pct": 74.0,
+      "high_sfx_pct": 0.9,
+      "centroid_hz": 1366.1,
+      "zcr": 0.0783,
+      "bed_floor_ratio": 0.051
+    },
+    "standard_mode": {
+      "prediction": "inconclusive",
+      "mean_score": 0.1054,
+      "peak_score": 0.266,
+      "segments_analyzed": 13
+    },
+    "advanced_mode_2_5s_overlap": {
+      "prediction": "inconclusive",
+      "mean_score": 0.1374,
+      "peak_score": 0.6658,
+      "segments_analyzed": 40,
+      "flagged_segments_ge_0_30": 3
+    }
+  }
+}

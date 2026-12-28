@@ -52,7 +52,14 @@ def test_health_endpoints(client: TestClient):
     body = r.json()
     assert body["status"] == "ok"
     assert body["service"] == "REALVISION"
-    assert body["version"] == "2.0.0"
+    assert body["version"] == "3.0.0"
+    assert "pixel_dna" in body.get("engines", {})
+    assert "analysis_modes" in body.get("capabilities", {})
+
+    rr = client.get("/api/health/readiness")
+    assert rr.status_code == 200
+    assert rr.json()["database_connected"] is True
+    assert rr.json()["version"] == "3.0.0"
 
     rm = client.get("/health/models")
     assert rm.status_code == 200
@@ -443,4 +450,94 @@ def test_cross_origin_media_query_token(client: TestClient):
         db.commit()
         db.close()
         storage_service.delete_prefix(f"{ws_id}/{aid}")
+
+
+def test_yunet_face_quality_gating():
+    """Ensure YuNet loads cleanly and rejects tiny, blurred, and extreme-profile crops."""
+    import cv2
+    from app.ml.face_detector import FaceDetector, assess_face_quality
+
+    fd = FaceDetector()
+    assert fd.backend == "opencv_yunet_2023mar"
+
+    # Tiny blurred non-face patch rejected
+    tiny = np.full((32, 32, 3), 100, dtype=np.uint8)
+    q_tiny = assess_face_quality(tiny, (32, 32), det_confidence=0.80)
+    assert q_tiny["usable"] is False
+    assert q_tiny["quality_status"] == "insufficient_quality"
+
+    # Extreme yaw profile landmarks rejected
+    sharp = np.random.RandomState(42).randint(30, 220, (120, 120, 3), dtype=np.uint8)
+    q_yaw = assess_face_quality(
+        sharp,
+        (120, 120),
+        det_confidence=0.90,
+        landmarks={
+            "right_eye": (40, 40),
+            "left_eye": (50, 40),
+            "nose": (95, 65),
+            "right_mouth": (45, 90),
+            "left_mouth": (55, 90),
+        },
+    )
+    assert q_yaw["usable"] is False
+    assert q_yaw["quality_status"] == "insufficient_quality"
+
+
+def test_regional_secondary_verification_logic():
+    """Uncorroborated SMOGY-only crop spikes must not falsely trigger localized manipulation."""
+    from app.forensics.explain import build_image_explanation
+
+    ai_calm = {
+        "model_name": "SMOGY",
+        "status": "completed",
+        "prediction": "no_anomaly_detected",
+        "threshold": 0.5,
+        "result_data": {"fake_probability": 0.001},
+    }
+    ela_ok = {"mean_error": 1.2, "block_cv": 0.70, "outlier_block_ratio": 0.01}
+    noise_ok = {"outlier_block_ratio": 0.004}
+
+    # Uncorroborated SMOGY spike (CF max 0.15) -> NOT flagged as potential_localized_manipulation
+    reg_uncorr = {
+        "enabled": True,
+        "secondary_verifier_used": True,
+        "tiles_analyzed": 6,
+        "persons_located": 3,
+        "flagged_region_count": 5,
+        "corroborated_region_count": 0,
+        "uncorroborated_region_count": 5,
+        "max_region_score": 1.0,
+        "max_region_label": "r0c1",
+        "max_secondary_cf_score": 0.159,
+        "score_spread": 1.0,
+        "threshold": 0.5,
+        "persons": [],
+    }
+    ex1 = build_image_explanation(ai_calm, None, ela_ok, None, None, noise_ok, reg_uncorr)
+    assert ex1["verdict"] == "no_detected_anomaly"
+
+    # Corroborated spike (CF >= 0.35 & primary >= 0.50) -> FLAGGED!
+    reg_corr = {
+        **reg_uncorr,
+        "corroborated_region_count": 1,
+        "uncorroborated_region_count": 0,
+        "max_secondary_cf_score": 0.82,
+    }
+    ex2 = build_image_explanation(ai_calm, None, ela_ok, None, None, noise_ok, reg_corr)
+    assert ex2["verdict"] == "potential_localized_manipulation"
+
+
+def test_audio_domain_profiling():
+    """Verify mixed bass/music soundtrack is flagged as reduced-sensitivity domain."""
+    from app.audio.pipeline import analyze_audio_domain
+
+    sr = 16000
+    t = np.arange(sr * 3) / sr
+    bass_music = (0.4 * np.sin(2 * np.pi * 110 * t) + 0.2 * np.sin(2 * np.pi * 180 * t)).astype(np.float32)
+    dom = analyze_audio_domain(bass_music, sr=sr)
+    assert dom["domain_classification"] == "mixed_music_or_sfx"
+    assert dom["domain_warning"] is not None
+    assert dom["low_bass_pct"] > 55.0
+
 

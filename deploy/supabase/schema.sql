@@ -92,6 +92,16 @@ CREATE TABLE IF NOT EXISTS reports (
 
 CREATE INDEX IF NOT EXISTS ix_reports_analysis_id ON reports (analysis_id);
 
+-- Lock down direct PostgREST / anon API access via Row Level Security (RLS).
+-- No public policies are defined, so anon/authenticated API keys cannot read or
+-- modify any user's analyses. The REALVISION FastAPI backend connects directly
+-- over PostgreSQL (DATABASE_URL) and enforces workspace isolation per session.
+ALTER TABLE analysis_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE analysis_results ENABLE ROW LEVEL SECURITY;
+ALTER TABLE forensic_evidence ENABLE ROW LEVEL SECURITY;
+ALTER TABLE video_segments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reports ENABLE ROW LEVEL SECURITY;
+
 -- Private Storage Bucket Setup (in Supabase Dashboard -> Storage):
 -- 1. Create a bucket named: realvision-media
 -- 2. Keep "Public bucket" OFF (private only; accessed via backend service_role key / signed URLs).

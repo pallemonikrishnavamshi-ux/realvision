@@ -15,13 +15,19 @@ class Base(DeclarativeBase):
 def _build_engine():
     settings = get_settings()
     db_url = settings.database_url
-    # Render provides postgres:// sometimes; normalize to postgresql://
+    # Normalize postgres:// or postgresql:// to SQLAlchemy 2 + psycopg3 driver
+    # (Dockerfile installs psycopg[binary], not psycopg2).
     if db_url.startswith("postgres://"):
-        db_url = db_url.replace("postgres://", "postgresql://", 1)
+        db_url = db_url.replace("postgres://", "postgresql+psycopg://", 1)
+    elif db_url.startswith("postgresql://"):
+        db_url = db_url.replace("postgresql://", "postgresql+psycopg://", 1)
 
     connect_args = {}
     if db_url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
+    elif db_url.startswith("postgresql+psycopg") and ":6543" in db_url:
+        # Supabase Transaction Pooler (PgBouncer) requires disabling server-side prepared statements
+        connect_args = {"prepare_threshold": None}
 
     engine = create_engine(
         db_url,

@@ -32,6 +32,10 @@ RUN pip install --upgrade pip && \
 COPY --chown=user:user app ./app
 COPY --chown=user:user evaluation/metrics ./evaluation/metrics
 
+# Fetch official MIT-licensed YuNet 5-landmark face detector (232 KB) and verify SHA-256
+RUN python -c "import hashlib, urllib.request; from pathlib import Path; p=Path('/app/app/ml/weights/face_detection_yunet_2023mar.onnx'); p.parent.mkdir(parents=True, exist_ok=True); urllib.request.urlretrieve('https://github.com/opencv/opencv_zoo/raw/refs/heads/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx', str(p)); h=hashlib.sha256(p.read_bytes()).hexdigest().upper(); assert h=='8F2383E4DD3CFBB4553EA8718107FC0423210DC964F9F4280604804ED2552FA4', f'YuNet SHA-256 mismatch: {h}'; print('YuNet verified:', h)" && \
+    chown -R user:user /app/app/ml/weights
+
 RUN mkdir -p /app/data/storage /app/data/tmp /app/data/models_cache && \
     chown -R user:user /app/data
 
